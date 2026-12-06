@@ -827,3 +827,306 @@ html, body {
   padding: 2px 6px;
   border: 2px inset #808080;
 }
+
+/* Specific Transition Arrow Tool Button */
+.tool-btn:disabled {
+  color: #808080;
+  text-shadow: 1px 1px 0 #ffffff;
+  background: #c0c0c0;
+  border-top: 2px solid #dfdfdf;
+  border-left: 2px solid #dfdfdf;
+  border-right: 2px solid #808080;
+  border-bottom: 2px solid #808080;
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.tool-btn.arrow-cond-btn {
+  min-height: 38px;
+  font-size: 9px;
+  margin-top: 2px;
+}
+
+.tool-btn.arrow-tool-ready {
+  background: #ffffb0;
+  color: #000080;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #000080;
+  border-bottom: 2px solid #000080;
+  box-shadow: inset -1px -1px 0 #b0b000;
+}
+
+.transition-dir-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+  background: #ffffff;
+  font-family: "Courier New", monospace;
+  font-weight: bold;
+  font-size: 13px;
+  color: #000080;
+  flex-wrap: wrap;
+}
+
+.transition-dir-pill {
+  background: #dceeff;
+  border: 1px solid #000080;
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+
+.transition-dir-arrow {
+  color: #c00000;
+  font-size: 15px;
+}
+
+.cond-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px;
+  background: #ececec;
+}
+
+/* ==================== ARROW CONDITION BOX (CAIXINHA) ==================== */
+.fsm-cond-box {
+  position: absolute;
+  min-width: 68px;
+  max-width: 190px;
+  padding: 3px 7px;
+  background: #ffffd8;
+  border: 1.5px solid #000080;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.22);
+  font-family: "Courier New", monospace;
+  font-size: 10px;
+  font-weight: bold;
+  color: #000000;
+  text-align: center;
+  cursor: move;
+  z-index: 6;
+  pointer-events: auto;
+  touch-action: none;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.fsm-cond-box.placeholder {
+  background: #fff6e0;
+  border: 1.5px dashed #a06000;
+  color: #705020;
+  font-style: italic;
+  font-weight: normal;
+}
+
+.fsm-cond-box.selected {
+  background: #fff080;
+  border: 2px solid #d00000;
+  color: #800000;
+  z-index: 9;
+  box-shadow: 0 0 0 2px rgba(208, 0, 0, 0.22), 2px 2px 0 rgba(0, 0, 0, 0.3);
+}
+
+.fsm-cond-box-dir {
+  font-size: 8px;
+  font-style: normal;
+  font-weight: bold;
+  color: #000080;
+  border-bottom: 1px dotted #808080;
+  margin-bottom: 2px;
+  padding-bottom: 1px;
+  font-family: "MS Sans Serif", Tahoma, sans-serif;
+}
+
+.fsm-cond-box-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 174px;
+}
+
+.fsm-box-mini-bar {
+  position: absolute;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: #c0c0c0;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #000000;
+  border-bottom: 2px solid #000000;
+  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.3);
+  z-index: 12;
+  pointer-events: auto;
+  transform: translate(-50%, -100%);
+}
+
+.fsm-box-mini-btn {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: bold;
+  background: #c0c0c0;
+  color: #000000;
+  border-top: 1.5px solid #ffffff;
+  border-left: 1.5px solid #ffffff;
+  border-right: 1.5px solid #404040;
+  border-bottom: 1.5px solid #404040;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.fsm-box-mini-btn:active {
+  border-top-color: #404040;
+  border-left-color: #404040;
+  border-right-color: #ffffff;
+  border-bottom-color: #ffffff;
+  background: #d8d8d8;
+}
+
+.fsm-box-mini-btn.edit-trigger {
+  background: #ffffb0;
+  color: #000080;
+}
+
+/* ==================== CAIXINHA POP-UP TOOLS ==================== */
+.cond-popup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  background: #d4d0c8;
+  border-top: 1px solid #808080;
+  border-left: 1px solid #808080;
+  border-right: 1px solid #ffffff;
+  border-bottom: 1px solid #ffffff;
+}
+
+.cond-popup-section-title {
+  font-size: 10px;
+  font-weight: bold;
+  text-transform: uppercase;
+  color: #000080;
+  letter-spacing: 0.3px;
+}
+
+.cond-btn-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cond-var-btn {
+  background: #e2f6e2;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #404040;
+  border-bottom: 2px solid #404040;
+  padding: 3px 7px;
+  cursor: pointer;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+  color: #004000;
+}
+
+.cond-var-btn.aux {
+  background: #dceeff;
+  color: #000080;
+}
+
+.cond-var-btn.val {
+  background: #fff4c8;
+  color: #603000;
+}
+
+.cond-var-btn:active {
+  border-top-color: #404040;
+  border-left-color: #404040;
+  border-right-color: #ffffff;
+  border-bottom-color: #ffffff;
+}
+
+.cond-var-name {
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+  font-weight: bold;
+}
+
+.cond-var-desc {
+  font-size: 9px;
+  color: #333333;
+  font-family: "MS Sans Serif", Tahoma, sans-serif;
+}
+
+.cond-op-btn {
+  background: #e0e0e0;
+  border-top: 2px solid #ffffff;
+  border-left: 2px solid #ffffff;
+  border-right: 2px solid #404040;
+  border-bottom: 2px solid #404040;
+  padding: 4px 8px;
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+  font-weight: bold;
+  color: #000000;
+  cursor: pointer;
+  min-width: 34px;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.cond-op-btn.logic {
+  background: #e4dcff;
+  color: #300080;
+}
+
+.cond-op-btn:active {
+  border-top-color: #404040;
+  border-left-color: #404040;
+  border-right-color: #ffffff;
+  border-bottom-color: #ffffff;
+  background: #c8c8c8;
+}
+
+.cond-expr-bar {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.cond-syntax-pill {
+  font-size: 11px;
+  font-weight: bold;
+  padding: 2px 6px;
+  border: 1px solid #808080;
+  background: #f0f0f0;
+}
+
+.cond-syntax-pill.ok {
+  background: #d0f8d0;
+  border-color: #008000;
+  color: #005000;
+}
+
+.cond-syntax-pill.err {
+  background: #ffd8d8;
+  border-color: #c00000;
+  color: #800000;
+}
+
+.cond-rot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
