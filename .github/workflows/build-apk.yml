@@ -18,14 +18,14 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Setup Java 21 (Temurin)
+      - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '21'
+          java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
 
       - name: Install dependencies
         run: npm install
@@ -37,9 +37,8 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Android App Label & Orientation
-        run: |
-          chmod +x android/gradlew
+      - name: Grant execute permission for gradlew
+        run: chmod +x android/gradlew
 
       - name: Build Debug APK
         working-directory: android
