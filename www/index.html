@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#000080" />
+  <title>SD Paint 98 — Sistemas Digitais</title>
+  <link rel="stylesheet" href="css/paint98.css" />
+</head>
+<body>
+  <div class="app-window">
+    <!-- ==================== SCREEN 1: MENU ==================== -->
+    <div id="screenMenu" class="app-window" style="border:none;">
+      <div class="title-bar">
+        <div class="title-bar-left">
+          <span>🎨</span>
+          <span class="title-text">SD Paint 98 — Sistemas Digitais (IF675)</span>
+        </div>
+        <div class="title-bar-actions">
+          <button class="win-btn title-btn" id="btnMenuHelp" title="Ajuda">?</button>
+        </div>
+      </div>
+
+      <div class="menu-bar">
+        <button class="menu-item" id="menuResetProgress">Arquivo: Resetar Progresso</button>
+        <button class="menu-item" id="menuAbout">Sobre</button>
+      </div>
+
+      <div class="win-tabs" id="menuTabs">
+        <button class="win-tab active" data-tab="fsm">Máquinas de Estados (13)</button>
+        <button class="win-tab" data-tab="jk">Bancada JK & Portas (13)</button>
+        <button class="win-tab" data-tab="cheat">Cola Rápida SD</button>
+      </div>
+
+      <div class="menu-content">
+        <div class="hero-card bevel-out">
+          <div class="hero-row">
+            <div>
+              <strong>Progresso Geral:</strong>
+              <span id="progressLabel">0 / 26 fases concluídas</span>
+            </div>
+            <label class="dynamic-toggle">
+              <input type="checkbox" id="chkDynamicMode" />
+              <span>🎲 Modo Dinâmico (sortear clocks/tempos/limites)</span>
+            </label>
+          </div>
+          <div class="progress-track bevel-in">
+            <div class="progress-fill" id="progressFill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <div id="menuTabFsm" class="level-list"></div>
+        <div id="menuTabJk" class="level-list hidden"></div>
+        <div id="menuTabCheat" class="hidden">
+          <div class="cheat-card bevel-out">
+            <h4>1. Cálculo de Ciclos em FSM (Verilog)</h4>
+            <p><strong>Ciclos = f_clock (Hz) × tempo (s)</strong></p>
+            <ul>
+              <li>4 MHz × 30 ms = 4×10⁶ × 30×10⁻³ = <strong>120.000 ciclos</strong></li>
+              <li>5 MHz × 10 ms = 5×10⁶ × 10×10⁻³ = <strong>50.000 ciclos</strong></li>
+              <li>8 MHz × 20 ms = 8×10⁶ × 20×10⁻³ = <strong>160.000 ciclos</strong></li>
+              <li>60 MHz × 20 s = <strong>1.200.000.000 ciclos</strong> (use reg [31:0])</li>
+            </ul>
+          </div>
+          <div class="cheat-card bevel-out">
+            <h4>2. Regras de Ouro de Verilog em FSM</h4>
+            <ul>
+              <li><strong>Bloco Sequencial</strong> <code>always @(posedge clk ...)</code>: use atribuição não-bloqueante <strong>&lt;=</strong>.</li>
+              <li><strong>Bloco Combinacional</strong> <code>always @(*)</code>: use atribuição bloqueante <strong>=</strong> e inclua <code>default:</code>.</li>
+              <li><strong>Moore</strong>: saída depende só de <code>estado_atual</code>. <strong>Mealy</strong>: depende de estado e entrada.</li>
+              <li>Aceito tanto <strong>2 always</strong> quanto <strong>3 always</strong>, com nomes livres de estados e variáveis!</li>
+            </ul>
+          </div>
+          <div class="cheat-card bevel-out">
+            <h4>3. Flip-Flop JK Mestre-Escravo (Borda de Descida)</h4>
+            <ul>
+              <li><code>J=0, K=0</code> → mantém Q | <code>J=0, K=1</code> → Q=0</li>
+              <li><code>J=1, K=0</code> → Q=1 | <code>J=1, K=1</code> → inverte (~Q)</li>
+              <li><strong>PRN e CLRN são ativos em 0 (nível baixo)!</strong> Em uso normal, ligue ambos em <strong>VCC (1)</strong>.</li>
+              <li><strong>PROIBIDO:</strong> <code>CLRN=0</code> e <code>PRN=0</code> ao mesmo tempo!</li>
+              <li><strong>Limites customizados:</strong> para contar de <em>A</em> até <em>B</em>, detecte <em>(B+1)</em> com porta NAND e ligue a saída no <code>PRN</code> dos bits que valem 1 em <em>A</em> e no <code>CLRN</code> dos bits que valem 0 em <em>A</em>.</li>
+              <li><strong>Divisor por 2ⁿ:</strong> cada FF JK com J=K=1 divide a frequência por 2.</li>
+              <li><strong>Shift Right (÷ 4):</strong> CLK comum, D em J do MSB, ~D em K; Q→J e Qn→K para a direita.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <div class="status-text bevel-panel">100% Offline • Sem Anúncios • Estilo MS Paint 98</div>
+      </div>
+    </div>
+
+    <!-- ==================== SCREEN 2: FSM + VERILOG ==================== -->
+    <div id="screenFsm" class="app-window hidden" style="border:none;">
+      <div class="title-bar">
+        <div class="title-bar-left">
+          <span>⚙️</span>
+          <span class="title-text" id="fsmTitle">FSM</span>
+        </div>
+        <div class="title-bar-actions">
+          <button class="win-btn win-btn-sm" id="btnFsmBack">Menu</button>
+          <button class="win-btn win-btn-sm" id="btnFsmHint">Dica</button>
+        </div>
+      </div>
+
+      <div class="enunciado-bar" id="fsmEnunciadoBar">
+        <div class="enunciado-header">
+          <strong id="fsmOriginTag">Enunciado</strong>
+          <div style="display:flex;gap:4px;">
+            <button class="win-btn win-btn-sm hidden" id="btnFsmReroll">🎲 Novo Sorteio</button>
+            <button class="win-btn win-btn-sm" id="btnFsmTogglePrompt">Recolher</button>
+          </div>
+        </div>
+        <div id="fsmPromptText"></div>
+      </div>
+
+      <div class="win-tabs" id="fsmStepTabs">
+        <button class="win-tab active" data-step="diagram">1. Diagrama de Estados</button>
+        <button class="win-tab" data-step="blocks">2. Verilog em Blocos</button>
+        <button class="win-tab" data-step="code">3. Código Verilog</button>
+      </div>
+
+      <!-- STEP 1: PAINT FSM DIAGRAM -->
+      <div id="fsmPaneDiagram" class="paint-workspace">
+        <div class="paint-toolbox">
+          <div class="toolbox-grid">
+            <button class="tool-btn active" data-fsm-tool="select" title="Selecionar e Arrastar">✋<span>Mover</span></button>
+            <button class="tool-btn" data-fsm-tool="state" title="Adicionar Bolha de Estado">⭕<span>Estado</span></button>
+            <button class="tool-btn" data-fsm-tool="arrow" title="Conectar Seta">➡️<span>Seta</span></button>
+            <button class="tool-btn" data-fsm-tool="edit" title="Editar Estado ou Seta">✏️<span>Editar</span></button>
+            <button class="tool-btn" data-fsm-tool="initial" title="Marcar Estado Inicial">🚩<span>Inicial</span></button>
+            <button class="tool-btn" data-fsm-tool="erase" title="Apagar Peça">🧽<span>Apagar</span></button>
+            <button class="tool-btn tool-btn-wide" id="btnFsmClearDiagram">🗑️ Limpar</button>
+          </div>
+        </div>
+
+        <div class="canvas-shell">
+          <div class="zoom-bar">
+            <span id="fsmToolHint" style="font-size:11px;font-weight:bold;">Toque em ⭕ Estado e clique na folha</span>
+            <div style="display:flex;gap:3px;align-items:center;">
+              <button class="win-btn win-btn-sm" id="fsmZoomOut">-</button>
+              <span id="fsmZoomLabel" style="font-size:11px;min-width:36px;text-align:center;">100%</span>
+              <button class="win-btn win-btn-sm" id="fsmZoomIn">+</button>
+              <button class="win-btn win-btn-sm" id="fsmZoomReset">1:1</button>
+            </div>
+          </div>
+
+          <div class="canvas-viewport" id="fsmViewport">
+            <div class="paint-sheet" id="fsmSheet" style="width:960px;height:760px;">
+              <svg id="fsmSvg" width="960" height="760" style="position:absolute;top:0;left:0;pointer-events:auto;"></svg>
+              <div id="fsmNodesLayer" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;"></div>
+            </div>
+          </div>
+
+          <div class="paint-palette-bar">
+            <span style="font-size:10px;font-weight:bold;">Cor:</span>
+            <div class="palette-swatches" id="fsmPalette"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2: VERILOG BLOCKS -->
+      <div id="fsmPaneBlocks" class="verilog-workspace hidden">
+        <div class="sync-ribbon" id="verilogSyncRibbon"></div>
+        <div class="verilog-block-tools">
+          <button class="win-btn win-btn-sm" data-add-vblock="localparam">+ localparam</button>
+          <button class="win-btn win-btn-sm" data-add-vblock="reg">+ reg</button>
+          <button class="win-btn win-btn-sm" data-add-vblock="wire">+ wire/assign</button>
+          <button class="win-btn win-btn-sm" data-add-vblock="always_seq">+ always @(posedge)</button>
+          <button class="win-btn win-btn-sm" data-add-vblock="always_comb">+ always @(*)</button>
+          <button class="win-btn win-btn-sm primary" id="btnSyncDiagramToBlocks">🔄 Puxar do Diagrama</button>
+        </div>
+        <div class="verilog-blocks-scroll" id="verilogBlocksContainer"></div>
+      </div>
+
+      <!-- STEP 3: FULL CODE PREVIEW / FREE EDIT -->
+      <div id="fsmPaneCode" class="verilog-workspace hidden">
+        <div class="sync-ribbon">
+          <strong>Código Verilog gerado pelos blocos (editável):</strong>
+          <button class="win-btn win-btn-sm" id="btnRebuildCodeFromBlocks">🔄 Regerar dos Blocos</button>
+        </div>
+        <div style="flex:1;padding:6px;display:flex;flex-direction:column;min-height:0;">
+          <textarea id="verilogCodeEditor" class="v-code-full bevel-in" spellcheck="false"></textarea>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <div class="status-text bevel-panel" id="fsmStatus">Monte o Diagrama e os Blocos Verilog</div>
+        <div style="display:flex;gap:4px;">
+          <button class="win-btn win-btn-sm" id="btnFsmSolution">📖 Solução</button>
+          <button class="win-btn win-btn-sm success" id="btnFsmValidate">▶ Validar</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== SCREEN 3: JK WORKBENCH ==================== -->
+    <div id="screenJk" class="app-window hidden" style="border:none;">
+      <div class="title-bar">
+        <div class="title-bar-left">
+          <span>🔌</span>
+          <span class="title-text" id="jkTitle">Bancada JK</span>
+        </div>
+        <div class="title-bar-actions">
+          <button class="win-btn win-btn-sm" id="btnJkBack">Menu</button>
+          <button class="win-btn win-btn-sm" id="btnJkHint">Dica</button>
+        </div>
+      </div>
+
+      <div class="enunciado-bar" id="jkEnunciadoBar">
+        <div class="enunciado-header">
+          <strong id="jkOriginTag">Bancada Flip-Flop JK</strong>
+          <div style="display:flex;gap:4px;">
+            <button class="win-btn win-btn-sm hidden" id="btnJkReroll">🎲 Novo Sorteio</button>
+            <button class="win-btn win-btn-sm" id="btnJkTogglePrompt">Recolher</button>
+          </div>
+        </div>
+        <div id="jkPromptText"></div>
+      </div>
+
+      <div class="paint-workspace">
+        <div class="paint-toolbox">
+          <div class="toolbox-grid">
+            <button class="tool-btn active" data-jk-tool="select" title="Arrastar Peça">✋<span>Mover</span></button>
+            <button class="tool-btn" data-jk-tool="wire" title="Ligar Pino a Pino">🔌<span>Fio</span></button>
+            <button class="tool-btn" data-jk-tool="erase" title="Apagar Peça ou Fio">🧽<span>Apagar</span></button>
+            <button class="tool-btn" data-jk-tool="add:JK" title="Flip-Flop JK Mestre-Escravo">🔲<span>FF JK</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND2" title="Porta NAND 2 entradas">D∘<span>NAND2</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND3" title="Porta NAND 3 entradas">D∘<span>NAND3</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND4" title="Porta NAND 4 entradas">D∘<span>NAND4</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND6" title="Porta NAND 6 entradas">D∘<span>NAND6</span></button>
+            <button class="tool-btn" data-jk-tool="add:AND2" title="Porta AND 2 entradas">D<span>AND2</span></button>
+            <button class="tool-btn" data-jk-tool="add:OR2" title="Porta OR 2 entradas">&gt;<span>OR2</span></button>
+            <button class="tool-btn" data-jk-tool="add:NOT" title="Inversor NOT">▷∘<span>NOT</span></button>
+            <button class="tool-btn" data-jk-tool="add:VCC" title="Nível Lógico 1 (VCC)">⚡<span>VCC 1</span></button>
+            <button class="tool-btn" data-jk-tool="add:GND" title="Nível Lógico 0 (GND)">⏚<span>GND 0</span></button>
+            <button class="tool-btn tool-btn-wide" id="btnJkClear">🗑️ Limpar</button>
+          </div>
+        </div>
+
+        <div class="canvas-shell">
+          <div class="zoom-bar">
+            <div style="display:flex;gap:3px;align-items:center;flex-wrap:wrap;">
+              <button class="win-btn win-btn-sm primary" id="btnJkPulse">⚡ Pulso CLK</button>
+              <button class="win-btn win-btn-sm" id="btnJkSimReset">🔄 Reset</button>
+              <button class="win-btn win-btn-sm hidden" id="btnJkToggleInput">IN: 0</button>
+              <span class="probe-readout" id="jkProbeReadout">Q = --</span>
+            </div>
+            <div style="display:flex;gap:3px;align-items:center;">
+              <button class="win-btn win-btn-sm" id="jkZoomOut">-</button>
+              <span id="jkZoomLabel" style="font-size:11px;min-width:34px;text-align:center;">85%</span>
+              <button class="win-btn win-btn-sm" id="jkZoomIn">+</button>
+              <button class="win-btn win-btn-sm" id="jkZoomReset">Ajustar</button>
+            </div>
+          </div>
+
+          <div class="canvas-viewport" id="jkViewport">
+            <div class="paint-sheet" id="jkSheet" style="width:1280px;height:740px;">
+              <svg id="jkSvg" width="1280" height="740" style="position:absolute;top:0;left:0;pointer-events:auto;"></svg>
+              <div id="jkCompLayer" style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;"></div>
+            </div>
+          </div>
+
+          <div class="paint-palette-bar">
+            <span id="jkWireHint" style="font-size:11px;font-weight:bold;">Dica: Arraste a folha para os lados ou use Zoom (+/-)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <div class="status-text bevel-panel" id="jkStatus">Adicione FFs JK e portas pela barra esquerda</div>
+        <div style="display:flex;gap:4px;">
+          <button class="win-btn win-btn-sm" id="btnJkSolution">📖 Solução</button>
+          <button class="win-btn win-btn-sm success" id="btnJkValidate">▶ Validar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL CONTAINER ==================== -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-window bevel-out" id="modalWindow">
+      <div class="title-bar">
+        <div class="title-bar-left">
+          <span id="modalIcon">🪟</span>
+          <span class="title-text" id="modalTitle">Janela</span>
+        </div>
+        <div class="title-bar-actions">
+          <button class="win-btn title-btn" id="modalCloseBtn">✕</button>
+        </div>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-footer" id="modalFooter"></div>
+    </div>
+  </div>
+
+  <script src="js/levels.js"></script>
+  <script src="js/verilogEngine.js"></script>
+  <script src="js/fsmEngine.js"></script>
+  <script src="js/jkEngine.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "sd-paint-98",
+  "version": "1.0.0",
+  "description": "SD Paint 98 - Jogo interativo de Sistemas Digitais (FSM, Verilog e Flip-Flops JK) com visual retro MS Paint",
+  "private": true,
+  "scripts": {
+    "cap:sync": "npx cap sync android",
+    "cap:add:android": "npx cap add android"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/cli": "^6.1.2"
+  }
+}

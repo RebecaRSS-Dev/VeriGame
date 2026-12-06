@@ -1,0 +1,10 @@
+{
+  "appId": "br.ufpe.cin.sdpaint98",
+  "appName": "SD Paint 98",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#c0c0c0",
+    "allowMixedContent": false
+  }
+}
