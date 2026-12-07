@@ -27,9 +27,9 @@
       </div>
 
       <div class="win-tabs" id="menuTabs">
-        <button class="win-tab active" data-tab="fsm">Máquinas de Estados (13)</button>
-        <button class="win-tab" data-tab="jk">Bancada JK & Portas (13)</button>
-        <button class="win-tab" data-tab="cheat">Cola Rápida SD</button>
+        <button class="win-tab active" data-tab="fsm">FSM (13)</button>
+        <button class="win-tab" data-tab="jk">Bancada JK (13)</button>
+        <button class="win-tab" data-tab="cheat">Cola SD</button>
       </div>
 
       <div class="menu-content">
@@ -116,23 +116,27 @@
       </div>
 
       <div class="win-tabs" id="fsmStepTabs">
-        <button class="win-tab active" data-step="diagram">1. Diagrama de Estados</button>
-        <button class="win-tab" data-step="blocks">2. Verilog em Blocos</button>
-        <button class="win-tab" data-step="code">3. Código Verilog</button>
+        <button class="win-tab active" data-step="diagram">1. Diagrama</button>
+        <button class="win-tab" data-step="blocks">2. Blocos</button>
+        <button class="win-tab" data-step="code">3. Código</button>
       </div>
 
       <!-- STEP 1: PAINT FSM DIAGRAM -->
       <div id="fsmPaneDiagram" class="paint-workspace">
-        <div class="paint-toolbox">
-          <div class="toolbox-grid">
-            <button class="tool-btn active" data-fsm-tool="select" title="Selecionar Estado/Seta e Arrastar">✋<span>Mover</span></button>
-            <button class="tool-btn" data-fsm-tool="state" title="Adicionar Bolha de Estado">⭕<span>Estado</span></button>
-            <button class="tool-btn" data-fsm-tool="arrow" title="Conectar Seta entre Estados">➡️<span>Seta</span></button>
-            <button class="tool-btn" data-fsm-tool="edit" title="Editar Nome e Saídas do Estado">✏️<span>Editar</span></button>
-            <button class="tool-btn" data-fsm-tool="initial" title="Marcar Estado Inicial">🚩<span>Inicial</span></button>
-            <button class="tool-btn" data-fsm-tool="erase" title="Apagar Peça ou Seta">🧽<span>Apagar</span></button>
-            <button class="tool-btn tool-btn-wide arrow-cond-btn" id="btnFsmTransitionCond" disabled title="Definir condição da seta selecionada">⚡<span>Condição da Seta</span></button>
-            <button class="tool-btn tool-btn-wide" id="btnFsmClearDiagram">🗑️ Limpar</button>
+        <div class="paint-toolbox" id="fsmToolbox">
+          <button class="toolbox-toggle-btn" id="btnToggleFsmToolbox" title="Recolher ou expandir barra de ferramentas">
+            <span class="toggle-arrow">◀</span>
+            <span class="tool-label">Recolher</span>
+          </button>
+          <div class="toolbox-list">
+            <button class="tool-btn active" data-fsm-tool="select" title="Selecionar Estado/Seta e Arrastar"><span class="tool-ico">✋</span><span class="tool-label">Mover</span></button>
+            <button class="tool-btn" data-fsm-tool="state" title="Adicionar Bolha de Estado"><span class="tool-ico">⭕</span><span class="tool-label">Estado</span></button>
+            <button class="tool-btn" data-fsm-tool="arrow" title="Conectar Seta entre Estados"><span class="tool-ico">➡️</span><span class="tool-label">Seta</span></button>
+            <button class="tool-btn" data-fsm-tool="edit" title="Editar Nome e Saídas do Estado"><span class="tool-ico">✏️</span><span class="tool-label">Editar</span></button>
+            <button class="tool-btn" data-fsm-tool="initial" title="Marcar Estado Inicial"><span class="tool-ico">🚩</span><span class="tool-label">Inicial</span></button>
+            <button class="tool-btn" data-fsm-tool="erase" title="Apagar Peça ou Seta"><span class="tool-ico">🧽</span><span class="tool-label">Apagar</span></button>
+            <button class="tool-btn arrow-cond-btn" id="btnFsmTransitionCond" disabled title="Definir condição da seta selecionada"><span class="tool-ico">⚡</span><span class="tool-label">Condição</span></button>
+            <button class="tool-btn danger" id="btnFsmClearDiagram" title="Limpar diagrama"><span class="tool-ico">🗑️</span><span class="tool-label">Limpar</span></button>
           </div>
         </div>
 
@@ -154,8 +158,8 @@
             </div>
           </div>
 
-          <div class="paint-palette-bar">
-            <span style="font-size:10px;font-weight:bold;">Cor:</span>
+          <div class="paint-palette-bar" id="fsmPaletteBar">
+            <button class="win-btn win-btn-sm" id="btnToggleFsmPalette" title="Mostrar ou esconder cores">🎨 Cores ▾</button>
             <div class="palette-swatches" id="fsmPalette"></div>
           </div>
         </div>
@@ -220,22 +224,26 @@
       </div>
 
       <div class="paint-workspace">
-        <div class="paint-toolbox">
-          <div class="toolbox-grid">
-            <button class="tool-btn active" data-jk-tool="select" title="Arrastar Peça">✋<span>Mover</span></button>
-            <button class="tool-btn" data-jk-tool="wire" title="Ligar Pino a Pino">🔌<span>Fio</span></button>
-            <button class="tool-btn" data-jk-tool="erase" title="Apagar Peça ou Fio">🧽<span>Apagar</span></button>
-            <button class="tool-btn" data-jk-tool="add:JK" title="Flip-Flop JK Mestre-Escravo">🔲<span>FF JK</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND2" title="Porta NAND 2 entradas">D∘<span>NAND2</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND3" title="Porta NAND 3 entradas">D∘<span>NAND3</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND4" title="Porta NAND 4 entradas">D∘<span>NAND4</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND6" title="Porta NAND 6 entradas">D∘<span>NAND6</span></button>
-            <button class="tool-btn" data-jk-tool="add:AND2" title="Porta AND 2 entradas">D<span>AND2</span></button>
-            <button class="tool-btn" data-jk-tool="add:OR2" title="Porta OR 2 entradas">&gt;<span>OR2</span></button>
-            <button class="tool-btn" data-jk-tool="add:NOT" title="Inversor NOT">▷∘<span>NOT</span></button>
-            <button class="tool-btn" data-jk-tool="add:VCC" title="Nível Lógico 1 (VCC)">⚡<span>VCC 1</span></button>
-            <button class="tool-btn" data-jk-tool="add:GND" title="Nível Lógico 0 (GND)">⏚<span>GND 0</span></button>
-            <button class="tool-btn tool-btn-wide" id="btnJkClear">🗑️ Limpar</button>
+        <div class="paint-toolbox" id="jkToolbox">
+          <button class="toolbox-toggle-btn" id="btnToggleJkToolbox" title="Recolher ou expandir barra de ferramentas">
+            <span class="toggle-arrow">◀</span>
+            <span class="tool-label">Recolher</span>
+          </button>
+          <div class="toolbox-list">
+            <button class="tool-btn active" data-jk-tool="select" title="Arrastar Peça"><span class="tool-ico">✋</span><span class="tool-label">Mover</span></button>
+            <button class="tool-btn" data-jk-tool="wire" title="Ligar Pino a Pino"><span class="tool-ico">🔌</span><span class="tool-label">Fio</span></button>
+            <button class="tool-btn" data-jk-tool="erase" title="Apagar Peça ou Fio"><span class="tool-ico">🧽</span><span class="tool-label">Apagar</span></button>
+            <button class="tool-btn" data-jk-tool="add:JK" title="Flip-Flop JK Mestre-Escravo"><span class="tool-ico">🔲</span><span class="tool-label">FF JK</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND2" title="Porta NAND 2 entradas"><span class="tool-ico">D∘</span><span class="tool-label">NAND2</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND3" title="Porta NAND 3 entradas"><span class="tool-ico">D∘</span><span class="tool-label">NAND3</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND4" title="Porta NAND 4 entradas"><span class="tool-ico">D∘</span><span class="tool-label">NAND4</span></button>
+            <button class="tool-btn" data-jk-tool="add:NAND6" title="Porta NAND 6 entradas"><span class="tool-ico">D∘</span><span class="tool-label">NAND6</span></button>
+            <button class="tool-btn" data-jk-tool="add:AND2" title="Porta AND 2 entradas"><span class="tool-ico">D</span><span class="tool-label">AND2</span></button>
+            <button class="tool-btn" data-jk-tool="add:OR2" title="Porta OR 2 entradas"><span class="tool-ico">&gt;</span><span class="tool-label">OR2</span></button>
+            <button class="tool-btn" data-jk-tool="add:NOT" title="Inversor NOT"><span class="tool-ico">▷∘</span><span class="tool-label">NOT</span></button>
+            <button class="tool-btn" data-jk-tool="add:VCC" title="Nível Lógico 1 (VCC)"><span class="tool-ico">⚡</span><span class="tool-label">VCC 1</span></button>
+            <button class="tool-btn" data-jk-tool="add:GND" title="Nível Lógico 0 (GND)"><span class="tool-ico">⏚</span><span class="tool-label">GND 0</span></button>
+            <button class="tool-btn danger" id="btnJkClear" title="Limpar prancheta"><span class="tool-ico">🗑️</span><span class="tool-label">Limpar</span></button>
           </div>
         </div>
 
@@ -295,6 +303,19 @@
     </div>
   </div>
 
+  <script>
+    window.__sdPaintErrors = [];
+    window.addEventListener("error", function (ev) {
+      var msg = (ev && ev.message ? ev.message : "Erro ao carregar script") +
+        (ev && ev.filename ? " (" + ev.filename.split("/").pop() + ":" + ev.lineno + ")" : "");
+      window.__sdPaintErrors.push(msg);
+      var box = document.getElementById("menuTabFsm");
+      if (box && box.children.length === 0) {
+        box.innerHTML = '<div class="bevel-out" style="padding:10px;background:#ffd8d8;color:#800000;font-size:12px;">' +
+          '<strong>Erro ao carregar as fases:</strong><br>' + msg + '</div>';
+      }
+    });
+  </script>
   <script src="js/levels.js"></script>
   <script src="js/verilogEngine.js"></script>
   <script src="js/fsmEngine.js"></script>
