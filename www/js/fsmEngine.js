@@ -3,6 +3,7 @@ window.FSMEngine = (function () {
     "#ffffff", "#ffffc0", "#d8ffd8", "#d8f0ff", "#ffd8d8", "#f0d8ff", "#ffe4c0",
     "#e0e0e0", "#c0ffff", "#ffc0e8", "#e8ffc0", "#d0d8ff", "#ffd0b0", "#f8f8f8"
   ];
+  const MAX_HISTORY = 50;
 
   function createController(opts) {
     const viewport = opts.viewport;
@@ -15,9 +16,12 @@ window.FSMEngine = (function () {
     const onEditState = opts.onEditState || function () {};
     const onEditTransition = opts.onEditTransition || function () {};
     const onSelectionChange = opts.onSelectionChange || function () {};
+    const onHistoryChange = opts.onHistoryChange || function () {};
 
     let states = [];
     let transitions = [];
+    let undoStack = [];
+    let redoStack = [];
     let activeTool = "select";
     let activeColor = "#ffffff";
     let arrowSourceId = null;
@@ -28,6 +32,64 @@ window.FSMEngine = (function () {
     let panY = 10;
     let nextId = 1;
     let currentLevel = null;
+
+    function cloneSnapshot() {
+      return JSON.stringify({ states: states, transitions: transitions });
+    }
+
+    function notifyHistory() {
+      onHistoryChange(undoStack.length > 0, redoStack.length > 0);
+    }
+
+    function pushHistory(customSnap) {
+      const snap = customSnap !== undefined ? customSnap : cloneSnapshot();
+      if (undoStack.length > 0 && undoStack[undoStack.length - 1] === snap) {
+        redoStack = [];
+        notifyHistory();
+        return;
+      }
+      undoStack.push(snap);
+      if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      redoStack = [];
+      notifyHistory();
+    }
+
+    function clearHistory() {
+      undoStack = [];
+      redoStack = [];
+      notifyHistory();
+    }
+
+    function restoreSnapshot(snap) {
+      const data = JSON.parse(snap);
+      states = data.states || [];
+      transitions = data.transitions || [];
+      if (selectedStateId && !states.some(s => s.id === selectedStateId)) selectedStateId = null;
+      if (selectedTransitionId && !transitions.some(t => t.id === selectedTransitionId)) selectedTransitionId = null;
+      arrowSourceId = null;
+      render();
+      notifySelection();
+      notifyHistory();
+      onChange();
+    }
+
+    function undo() {
+      if (undoStack.length === 0) return false;
+      redoStack.push(cloneSnapshot());
+      const prevSnap = undoStack.pop();
+      restoreSnapshot(prevSnap);
+      onStatus("↩ Ação desfeita.");
+      return true;
+    }
+
+    function redo() {
+      if (redoStack.length === 0) return false;
+      undoStack.push(cloneSnapshot());
+      const nextSnap = redoStack.pop();
+      restoreSnapshot(nextSnap);
+      onStatus("↪ Ação refeita.");
+      return true;
+    }
 
     function getExamplePhrase() {
       if (window.SDLevels && window.SDLevels.getDiagramToolkit && currentLevel) {
@@ -69,7 +131,7 @@ window.FSMEngine = (function () {
         const dirTxt = info.fromState.id === info.toState.id
           ? info.fromState.name + " ↻ " + info.toState.name + " (auto-laço)"
           : info.fromState.name + " → " + info.toState.name;
-        onStatus("Seta selecionada: " + dirTxt + " — arraste/rotacione a caixinha ou toque em ⚡ Condição.");
+        onStatus("Seta: " + dirTxt + " — mova/gire a caixinha ou toque em ⚡.");
       }
     }
 
@@ -81,6 +143,7 @@ window.FSMEngine = (function () {
     }
 
     function initPalette() {
+      if (!paletteEl) return;
       paletteEl.innerHTML = "";
       PALETTE_COLORS.forEach(col => {
         const sw = document.createElement("div");
@@ -92,7 +155,11 @@ window.FSMEngine = (function () {
           sw.classList.add("active");
           if (selectedStateId) {
             const st = states.find(s => s.id === selectedStateId);
-            if (st) { st.color = col; render(); }
+            if (st && st.color !== col) {
+              pushHistory();
+              st.color = col;
+              render();
+            }
           }
         });
         paletteEl.appendChild(sw);
@@ -120,12 +187,12 @@ window.FSMEngine = (function () {
         btn.classList.toggle("active", btn.getAttribute("data-fsm-tool") === tool);
       });
       const hints = {
-        select: "Arraste estados/caixinhas ou toque numa seta para usar ⚡ Condição",
-        state: "Toque em qualquer ponto da folha branca para criar um Estado",
-        arrow: "Toque no estado de ORIGEM → depois no estado de DESTINO",
-        edit: "Toque em uma bolha de estado para editar nome e saídas",
-        initial: "Toque em um estado para marcá-lo como Estado Inicial (Reset)",
-        erase: "Toque em um estado, seta ou caixinha para apagar"
+        select: "Arraste estados/caixinhas ou toque numa seta",
+        state: "Toque na folha branca para criar um Estado",
+        arrow: "Toque no estado ORIGEM → depois no DESTINO",
+        edit: "Toque num estado para editar nome e saídas",
+        initial: "Toque num estado para marcar como Inicial",
+        erase: "Toque num estado, seta ou caixinha para apagar"
       };
       const hintEl = document.getElementById("fsmToolHint");
       if (hintEl && !selectedTransitionId) hintEl.textContent = hints[tool] || "";
@@ -186,14 +253,23 @@ window.FSMEngine = (function () {
       const sy = startEv.clientY;
       const ox = st.x;
       const oy = st.y;
+      const beforeSnap = cloneSnapshot();
+      let moved = false;
+
       function onMove(ev) {
-        st.x = Math.max(10, Math.min(840, Math.round((ox + (ev.clientX - sx) / zoom) / 10) * 10));
-        st.y = Math.max(10, Math.min(680, Math.round((oy + (ev.clientY - sy) / zoom) / 10) * 10));
-        render();
+        const nx = Math.max(10, Math.min(840, Math.round((ox + (ev.clientX - sx) / zoom) / 10) * 10));
+        const ny = Math.max(10, Math.min(680, Math.round((oy + (ev.clientY - sy) / zoom) / 10) * 10));
+        if (nx !== st.x || ny !== st.y) {
+          st.x = nx;
+          st.y = ny;
+          moved = true;
+          render();
+        }
       }
       function onUp() {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        if (moved) pushHistory(beforeSnap);
       }
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -204,6 +280,7 @@ window.FSMEngine = (function () {
       const sy = startEv.clientY;
       const baseOx = Number.isFinite(tr.boxOffsetX) ? tr.boxOffsetX : 0;
       const baseOy = Number.isFinite(tr.boxOffsetY) ? tr.boxOffsetY : 0;
+      const beforeSnap = cloneSnapshot();
       let moved = false;
 
       function onMove(ev) {
@@ -228,6 +305,7 @@ window.FSMEngine = (function () {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
         if (moved) {
+          pushHistory(beforeSnap);
           onStatus("Caixinha reposicionada (ligada à seta).");
         } else {
           if (wasSelected) {
@@ -258,7 +336,6 @@ window.FSMEngine = (function () {
         </defs>
       `;
 
-      // Initial state reset arrow
       const initSt = states.find(s => s.initial);
       if (initSt) {
         const c = getStateCenter(initSt);
@@ -282,7 +359,6 @@ window.FSMEngine = (function () {
         svg.appendChild(rTxt);
       }
 
-      // Draw transitions (selected last so it renders on top)
       const orderedTransitions = transitions.slice().sort((a, b) => {
         const aSel = a.id === selectedTransitionId ? 1 : 0;
         const bSel = b.id === selectedTransitionId ? 1 : 0;
@@ -298,7 +374,6 @@ window.FSMEngine = (function () {
         const isSelected = tr.id === selectedTransitionId;
         const geom = computeTransitionGeometry(tr, sFrom, sTo);
 
-        // Arrow path
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
         path.setAttribute("d", geom.d);
         path.setAttribute("fill", "none");
@@ -308,6 +383,7 @@ window.FSMEngine = (function () {
         svg.appendChild(path);
 
         function eraseThisTransition() {
+          pushHistory();
           const wasSelected = tr.id === selectedTransitionId;
           transitions = transitions.filter(x => x.id !== tr.id);
           if (wasSelected) selectedTransitionId = null;
@@ -330,7 +406,6 @@ window.FSMEngine = (function () {
         });
         svg.appendChild(hit);
 
-        // Tether line linking moved caixinha to its exact arrow midpoint
         if (geom.hasOffset) {
           const tether = document.createElementNS("http://www.w3.org/2000/svg", "line");
           tether.setAttribute("x1", geom.lx);
@@ -352,7 +427,6 @@ window.FSMEngine = (function () {
           svg.appendChild(dot);
         }
 
-        // Draggable & Rotatable Caixinha attached to this arrow
         const isPh = !!tr.isPlaceholder || !tr.cond || !tr.cond.trim();
         const rot = Number.isFinite(tr.rotation) ? tr.rotation : 0;
         const boxEl = document.createElement("div");
@@ -379,7 +453,6 @@ window.FSMEngine = (function () {
 
         nodesLayer.appendChild(boxEl);
 
-        // Floating quick rotate & edit mini-bar when this arrow's caixinha is selected
         if (isSelected) {
           const mini = document.createElement("div");
           mini.className = "fsm-box-mini-bar";
@@ -393,6 +466,7 @@ window.FSMEngine = (function () {
           btnRotL.addEventListener("pointerdown", e => e.stopPropagation());
           btnRotL.addEventListener("click", function (ev) {
             ev.stopPropagation();
+            pushHistory();
             tr.rotation = normalizeAngle((tr.rotation || 0) - 15);
             render();
             onStatus("Caixinha rotacionada para " + tr.rotation + "°.");
@@ -405,6 +479,7 @@ window.FSMEngine = (function () {
           btnRotR.addEventListener("pointerdown", e => e.stopPropagation());
           btnRotR.addEventListener("click", function (ev) {
             ev.stopPropagation();
+            pushHistory();
             tr.rotation = normalizeAngle((tr.rotation || 0) + 15);
             render();
             onStatus("Caixinha rotacionada para " + tr.rotation + "°.");
@@ -417,6 +492,7 @@ window.FSMEngine = (function () {
           btnCenter.addEventListener("pointerdown", e => e.stopPropagation());
           btnCenter.addEventListener("click", function (ev) {
             ev.stopPropagation();
+            pushHistory();
             tr.boxOffsetX = 0;
             tr.boxOffsetY = 0;
             tr.rotation = 0;
@@ -442,7 +518,6 @@ window.FSMEngine = (function () {
         }
       });
 
-      // Draw state bubbles
       states.forEach(st => {
         const el = document.createElement("div");
         el.className = "fsm-state-node" +
@@ -459,6 +534,7 @@ window.FSMEngine = (function () {
         el.addEventListener("pointerdown", function (ev) {
           ev.stopPropagation();
           if (activeTool === "erase") {
+            pushHistory();
             states = states.filter(s => s.id !== st.id);
             const removedSel = transitions.some(t => t.id === selectedTransitionId && (t.from === st.id || t.to === st.id));
             transitions = transitions.filter(t => t.from !== st.id && t.to !== st.id);
@@ -471,7 +547,10 @@ window.FSMEngine = (function () {
           }
           if (activeTool === "initial") {
             clearTransitionSelection();
-            states.forEach(s => { s.initial = (s.id === st.id); });
+            if (!st.initial) {
+              pushHistory();
+              states.forEach(s => { s.initial = (s.id === st.id); });
+            }
             render();
             onChange();
             onStatus("Estado inicial definido: " + st.name);
@@ -489,8 +568,9 @@ window.FSMEngine = (function () {
               clearTransitionSelection();
               arrowSourceId = st.id;
               render();
-              onStatus("Origem: " + st.name + " → toque no estado de destino (ou no mesmo para auto-laço).");
+              onStatus("Origem: " + st.name + " → toque no estado de destino.");
             } else {
+              pushHistory();
               const newTr = {
                 id: "tr_" + (nextId++),
                 from: arrowSourceId,
@@ -509,7 +589,7 @@ window.FSMEngine = (function () {
               notifySelection();
               onChange();
               const srcSt = states.find(s => s.id === newTr.from);
-              onStatus("Seta (" + (srcSt ? srcSt.name : "?") + " → " + st.name + ") criada com caixinha no meio! Arraste, rotacione ou toque em ⚡ para definir o causador.");
+              onStatus("Seta (" + (srcSt ? srcSt.name : "?") + " → " + st.name + ") criada! Toque em ⚡ para definir a condição.");
             }
             return;
           }
@@ -531,9 +611,15 @@ window.FSMEngine = (function () {
 
     let panState = null;
     viewport.addEventListener("pointerdown", function (ev) {
-      if (ev.target.closest(".fsm-state-node") || ev.target.closest(".fsm-cond-box") || ev.target.closest(".fsm-box-mini-bar")) return;
+      if (
+        ev.target.closest(".fsm-state-node") ||
+        ev.target.closest(".fsm-cond-box") ||
+        ev.target.closest(".fsm-box-mini-bar") ||
+        ev.target.closest(".toolbox-reopen-tab")
+      ) return;
       if (activeTool === "state") {
         clearTransitionSelection();
+        pushHistory();
         const rect = sheet.getBoundingClientRect();
         const x = Math.max(10, Math.round(((ev.clientX - rect.left) / zoom - 50) / 10) * 10);
         const y = Math.max(10, Math.round(((ev.clientY - rect.top) / zoom - 30) / 10) * 10);
@@ -589,6 +675,7 @@ window.FSMEngine = (function () {
       selectedTransitionId = null;
       arrowSourceId = null;
       nextId = 1;
+      clearHistory();
       setTool("state");
       fitView();
       render();
@@ -598,6 +685,7 @@ window.FSMEngine = (function () {
 
     function loadSolution() {
       if (!currentLevel || !currentLevel.solutionDiagram) return;
+      pushHistory();
       states = JSON.parse(JSON.stringify(currentLevel.solutionDiagram.states));
       transitions = JSON.parse(JSON.stringify(currentLevel.solutionDiagram.transitions)).map(tr => ({
         id: tr.id,
@@ -620,6 +708,8 @@ window.FSMEngine = (function () {
     }
 
     function clearDiagram() {
+      if (states.length === 0 && transitions.length === 0) return;
+      pushHistory();
       states = [];
       transitions = [];
       selectedStateId = null;
@@ -639,6 +729,9 @@ window.FSMEngine = (function () {
       clearDiagram,
       setTool,
       render,
+      undo,
+      redo,
+      recordHistory: function () { pushHistory(); },
       getSelectedTransition: getSelectedTransitionInfo,
       editSelectedTransition,
       getData: function () { return { states, transitions }; },

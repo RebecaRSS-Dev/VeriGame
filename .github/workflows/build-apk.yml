@@ -1,4 +1,4 @@
-name: Build SD Paint 98 Android APK
+name: Build VeriGame Android APK
 
 on:
   push:
@@ -47,6 +47,6 @@ jobs:
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SD-Paint-98-debug-apk
+          name: VeriGame-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30

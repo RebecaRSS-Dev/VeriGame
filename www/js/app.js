@@ -15,7 +15,7 @@
     btn.className = "tool-btn arrow-cond-btn";
     btn.disabled = true;
     btn.title = "Definir condição da seta selecionada";
-    btn.innerHTML = '<span class="tool-ico">⚡</span><span class="tool-label">Condição</span>';
+    btn.innerHTML = '<span class="tool-ico">⚡</span>';
     const clearBtn = document.getElementById("btnFsmClearDiagram");
     if (clearBtn && clearBtn.parentNode === list) {
       list.insertBefore(btn, clearBtn);
@@ -25,9 +25,10 @@
     return btn;
   }
 
-  function setupCollapsiblePanel(panelId, btnId, storageKey, isPalette) {
+  function setupCollapsiblePanel(panelId, btnId, storageKey, isPalette, reopenBtnId) {
     const panel = document.getElementById(panelId);
     const btn = document.getElementById(btnId);
+    const reopenBtn = reopenBtnId ? document.getElementById(reopenBtnId) : null;
     if (!panel || !btn) return;
 
     function applyState(collapsed) {
@@ -35,10 +36,7 @@
       if (isPalette) {
         btn.textContent = collapsed ? "🎨 Cores ▸" : "🎨 Cores ▾";
       } else {
-        const arr = btn.querySelector(".toggle-arrow");
-        if (arr) arr.textContent = collapsed ? "▶" : "◀";
-        const lbl = btn.querySelector(".tool-label");
-        if (lbl) lbl.textContent = collapsed ? "Expandir" : "Recolher";
+        if (reopenBtn) reopenBtn.classList.toggle("hidden", !collapsed);
       }
     }
 
@@ -48,16 +46,28 @@
     } catch (e) {}
     applyState(savedCollapsed);
 
-    btn.addEventListener("click", function () {
-      const next = !panel.classList.contains("collapsed");
+    function toggleTo(next) {
       applyState(next);
       try { localStorage.setItem(storageKey, next ? "1" : "0"); } catch (e) {}
+    }
+
+    btn.addEventListener("click", function () {
+      toggleTo(!panel.classList.contains("collapsed"));
     });
+
+    if (reopenBtn) {
+      reopenBtn.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+      reopenBtn.addEventListener("click", function (ev) {
+        ev.stopPropagation();
+        toggleTo(false);
+      });
+    }
   }
-  const STORAGE_KEY = "sdPaint98_completed_v1";
+  const STORAGE_KEY = "veriGame_completed_v1";
   let completedSet = new Set();
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    const rawSaved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("sdPaint98_completed_v1") || "[]";
+    const saved = JSON.parse(rawSaved);
     if (Array.isArray(saved)) completedSet = new Set(saved);
   } catch (e) {}
 
@@ -103,7 +113,7 @@
 
   function openModal(opts) {
     modalIcon.textContent = opts.icon || "🪟";
-    modalTitle.textContent = opts.title || "SD Paint 98";
+    modalTitle.textContent = opts.title || "VeriGame";
     modalBody.innerHTML = "";
     if (typeof opts.body === "string") modalBody.innerHTML = opts.body;
     else if (opts.body instanceof Node) modalBody.appendChild(opts.body);
@@ -173,6 +183,7 @@
             label: "Salvar",
             cls: "primary",
             onClick: function () {
+              fsmCtrl.recordHistory();
               const rawName = (document.getElementById("edStName").value || "ESTADO").trim().replace(/[^A-Za-z0-9_]/g, "_");
               st.name = rawName || "ESTADO";
               st.outputs = document.getElementById("edStOut").value.trim();
@@ -187,6 +198,12 @@
           }
         ]
       });
+    },
+    onHistoryChange: function (canUndo, canRedo) {
+      const u = document.getElementById("btnFsmUndo");
+      const r = document.getElementById("btnFsmRedo");
+      if (u) u.disabled = !canUndo;
+      if (r) r.disabled = !canRedo;
     },
     onSelectionChange: function (selInfo) {
       const btnCond = document.getElementById("btnFsmTransitionCond");
@@ -427,6 +444,7 @@
         b.className = "win-btn win-btn-sm";
         b.textContent = txt;
         b.addEventListener("click", function () {
+          fsmCtrl.recordHistory();
           fn();
           refreshAngle();
           fsmCtrl.render();
@@ -471,6 +489,7 @@
                 syntaxPill.textContent = "⚠️ Corrija antes de salvar: " + check.error;
                 return;
               }
+              fsmCtrl.recordHistory();
               tr.cond = finalVal;
               tr.isPlaceholder = false;
               closeModal();
@@ -494,19 +513,163 @@
     },
     onProbeUpdate: function (text) {
       document.getElementById("jkProbeReadout").textContent = text;
+    },
+    onHistoryChange: function (canUndo, canRedo) {
+      const u = document.getElementById("btnJkUndo");
+      const r = document.getElementById("btnJkRedo");
+      if (u) u.disabled = !canUndo;
+      if (r) r.disabled = !canRedo;
     }
   });
 
-  // ==================== SCREENS & MENU ====================
+  // ==================== SCREENS, MENU & BACK NAVIGATION ====================
   const screenMenu = document.getElementById("screenMenu");
   const screenFsm = document.getElementById("screenFsm");
   const screenJk = document.getElementById("screenJk");
 
-  function showScreen(name) {
+  let navStack = [{ screen: "menu", menuTab: "fsm" }];
+  let currentMenuTab = "fsm";
+  let currentFsmStep = "diagram";
+  let isRestoringNav = false;
+  let lastBackExitTs = 0;
+
+  function pushNavEntry(entry) {
+    if (isRestoringNav) return;
+    const top = navStack[navStack.length - 1];
+    if (
+      top &&
+      top.screen === entry.screen &&
+      top.step === entry.step &&
+      top.menuTab === entry.menuTab
+    ) {
+      return;
+    }
+    navStack.push(entry);
+    if (navStack.length > 30) navStack.shift();
+    try {
+      window.history.pushState({ sdNavDepth: navStack.length }, "");
+    } catch (e) {}
+  }
+
+  function applyMenuTab(target, recordHistory) {
+    currentMenuTab = target;
+    document.querySelectorAll("#menuTabs .win-tab").forEach(t => {
+      t.classList.toggle("active", t.getAttribute("data-tab") === target);
+    });
+    const tFsm = document.getElementById("menuTabFsm");
+    const tJk = document.getElementById("menuTabJk");
+    const tCheat = document.getElementById("menuTabCheat");
+    if (tFsm) tFsm.classList.toggle("hidden", target !== "fsm");
+    if (tJk) tJk.classList.toggle("hidden", target !== "jk");
+    if (tCheat) tCheat.classList.toggle("hidden", target !== "cheat");
+    if (recordHistory) pushNavEntry({ screen: "menu", menuTab: target });
+  }
+
+  function showScreen(name, skipHistory) {
     screenMenu.classList.toggle("hidden", name !== "menu");
     screenFsm.classList.toggle("hidden", name !== "fsm");
     screenJk.classList.toggle("hidden", name !== "jk");
-    if (name === "menu") renderMenu();
+    if (name === "menu") {
+      renderMenu();
+      if (!skipHistory) {
+        navStack = [{ screen: "menu", menuTab: currentMenuTab }];
+      }
+    } else if (!skipHistory) {
+      if (name === "fsm") {
+        pushNavEntry({ screen: "fsm", step: currentFsmStep });
+      } else if (name === "jk") {
+        pushNavEntry({ screen: "jk" });
+      }
+    }
+  }
+
+  function handleBackNavigation() {
+    if (modalBackdrop && !modalBackdrop.classList.contains("hidden")) {
+      closeModal();
+      return true;
+    }
+
+    if (navStack.length > 1) {
+      navStack.pop();
+      const prev = navStack[navStack.length - 1];
+      isRestoringNav = true;
+      try {
+        if (prev.screen === "menu") {
+          applyMenuTab(prev.menuTab || "fsm", false);
+          showScreen("menu", true);
+        } else if (prev.screen === "fsm") {
+          showScreen("fsm", true);
+          switchFsmStep(prev.step || "diagram", true);
+        } else if (prev.screen === "jk") {
+          showScreen("jk", true);
+        }
+      } finally {
+        isRestoringNav = false;
+      }
+      return true;
+    }
+
+    const onNonMenu =
+      (screenFsm && !screenFsm.classList.contains("hidden")) ||
+      (screenJk && !screenJk.classList.contains("hidden"));
+    if (onNonMenu) {
+      isRestoringNav = true;
+      try {
+        showScreen("menu", true);
+      } finally {
+        isRestoringNav = false;
+      }
+      return true;
+    }
+
+    const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    const now = Date.now();
+    if (now - lastBackExitTs < 2000) {
+      if (capApp && typeof capApp.exitApp === "function") {
+        capApp.exitApp();
+      }
+      return false;
+    }
+    lastBackExitTs = now;
+    const statusEl = screenMenu ? screenMenu.querySelector(".status-text") : null;
+    if (statusEl) {
+      const oldTxt = statusEl.textContent;
+      statusEl.textContent = "Toque em Voltar novamente para sair do app";
+      setTimeout(function () {
+        if (statusEl.textContent === "Toque em Voltar novamente para sair do app") {
+          statusEl.textContent = oldTxt;
+        }
+      }, 2000);
+    }
+    return true;
+  }
+
+  function setupDeviceBackButton() {
+    let lastBackTs = 0;
+    function safeHandleBack() {
+      const now = Date.now();
+      if (now - lastBackTs < 120) return;
+      lastBackTs = now;
+      handleBackNavigation();
+    }
+
+    const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (capApp && typeof capApp.addListener === "function") {
+      try {
+        capApp.addListener("backButton", function () {
+          safeHandleBack();
+        });
+      } catch (e) {}
+    }
+
+    document.addEventListener("backbutton", function (ev) {
+      if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+      safeHandleBack();
+    });
+
+    window.addEventListener("popstate", function () {
+      safeHandleBack();
+    });
   }
 
   function renderMenu() {
@@ -557,14 +720,9 @@
     return card;
   }
 
-  // Menu tab switching
   document.querySelectorAll("#menuTabs .win-tab").forEach(tab => {
     tab.addEventListener("click", function () {
-      const target = tab.getAttribute("data-tab");
-      document.querySelectorAll("#menuTabs .win-tab").forEach(t => t.classList.toggle("active", t === tab));
-      document.getElementById("menuTabFsm").classList.toggle("hidden", target !== "fsm");
-      document.getElementById("menuTabJk").classList.toggle("hidden", target !== "jk");
-      document.getElementById("menuTabCheat").classList.toggle("hidden", target !== "cheat");
+      applyMenuTab(tab.getAttribute("data-tab"), true);
     });
   });
 
@@ -596,7 +754,7 @@
   function showHelpModal() {
     openModal({
       icon: "🎨",
-      title: "Como Jogar — SD Paint 98",
+      title: "Como Jogar — VeriGame",
       body: `
         <p><strong>1. Fases de Máquinas de Estados (FSM):</strong></p>
         <p>• Na <strong>Aba 1 (Diagrama)</strong>, use ⭕ Estado e ➡️ Seta. Ao ligar uma seta, surge uma <strong>caixinha</strong> no meio dela com frase de exemplo. Você pode <strong>arrastar</strong> ou <strong>rotacionar</strong> (⟲/⟳) a caixinha para organizar e tocar em <strong>⚡ Condição da Seta</strong> (ou tocar novamente na caixinha) para abrir o pop-up com todas as <strong>variáveis da fase</strong> e <strong>operadores lógicos</strong>. As caixinhas são avaliadas no testbench!</p>
@@ -631,7 +789,7 @@
 
       fsmCtrl.loadLevel(activeLevelInst);
       initStarterVerilogBlocks(activeLevelInst);
-      switchFsmStep("diagram");
+      switchFsmStep("diagram", true);
       showScreen("fsm");
     } else {
       document.getElementById("jkTitle").textContent = lvlDef.title;
@@ -1074,7 +1232,8 @@
   });
 
   // ==================== FSM CONTROLS ====================
-  function switchFsmStep(step) {
+  function switchFsmStep(step, skipHistory) {
+    currentFsmStep = step;
     document.querySelectorAll("#fsmStepTabs .win-tab").forEach(t => {
       t.classList.toggle("active", t.getAttribute("data-step") === step);
     });
@@ -1083,6 +1242,7 @@
     document.getElementById("fsmPaneCode").classList.toggle("hidden", step !== "code");
     if (step === "blocks") renderSyncRibbon();
     if (step === "code" && !codeManuallyEdited) syncBlocksToCodeEditor();
+    if (!skipHistory) pushNavEntry({ screen: "fsm", step: step });
   }
 
   document.querySelectorAll("#fsmStepTabs .win-tab").forEach(t => {
@@ -1093,6 +1253,60 @@
     btn.addEventListener("click", () => fsmCtrl.setTool(btn.getAttribute("data-fsm-tool")));
   });
 
+  function renderToolsGuideModal(title, items) {
+    const body = document.createElement("div");
+    body.className = "tool-guide-list";
+    items.forEach(item => {
+      const row = document.createElement("div");
+      row.className = "tool-guide-item";
+      row.innerHTML =
+        '<div class="tool-guide-badge">' + escapeHtml(item.icon) + '</div>' +
+        '<div class="tool-guide-desc"><strong>' + escapeHtml(item.name) + '</strong>' + escapeHtml(item.desc) + '</div>';
+      body.appendChild(row);
+    });
+    openModal({
+      icon: "❓",
+      title: title,
+      body: body,
+      buttons: [{ label: "Entendi!", cls: "primary", onClick: closeModal }]
+    });
+  }
+
+  function showFsmToolsGuide() {
+    renderToolsGuideModal("Guia dos Ícones — Diagrama FSM", [
+      { icon: "◀ / ▶", name: "Recolher / Expandir Barra", desc: "Esconde totalmente a barra lateral para liberar a tela inteira ou traz os ícones de volta." },
+      { icon: "↩ / ↪", name: "Voltar / Avançar (Desfazer e Refazer)", desc: "Reverte a última interação no Paint (↩) ou avança novamente para a ação que foi revertida (↪)." },
+      { icon: "✋", name: "Mover e Selecionar", desc: "Arraste bolhas de estado, arraste a caixinha das setas ou arraste o fundo branco para mover a prancheta." },
+      { icon: "⭕", name: "Adicionar Estado", desc: "Toque em qualquer ponto da folha branca para criar uma nova bolha de estado." },
+      { icon: "➡️", name: "Conectar Seta", desc: "Toque no estado de origem e depois no estado de destino (ou no mesmo estado para criar auto-laço). Uma caixinha surge no meio da seta." },
+      { icon: "✏️", name: "Editar Estado", desc: "Toque em uma bolha de estado para alterar o nome, saídas exibidas ou marcar como estado inicial." },
+      { icon: "🚩", name: "Estado Inicial (Reset)", desc: "Define qual bolha é o estado inicial da máquina (mostra a seta vermelha RST)." },
+      { icon: "🧽", name: "Apagar", desc: "Toque em qualquer estado, seta ou caixinha para remover da prancheta." },
+      { icon: "⚡", name: "Condição da Seta (só ativa com seta selecionada)", desc: "Abre o pop-up com as variáveis da fase, limites e operadores lógicos para definir o que causa a mudança de estado naquela direção." },
+      { icon: "⟲ ⟳ ⌖", name: "Rotacionar e Centralizar Caixinha", desc: "Ao selecionar uma seta, aparecem botões acima da caixinha para girar (-15° / +15°) ou voltar ao centro da seta." },
+      { icon: "🗑️", name: "Limpar Prancheta", desc: "Remove todos os estados e setas do diagrama (pode ser desfeito com ↩)." }
+    ]);
+  }
+
+  function showJkToolsGuide() {
+    renderToolsGuideModal("Guia dos Ícones — Bancada JK", [
+      { icon: "◀ / ▶", name: "Recolher / Expandir Barra", desc: "Esconde totalmente a barra lateral para dar mais espaço aos Flip-Flops ou mostra os ícones novamente." },
+      { icon: "↩ / ↪", name: "Voltar / Avançar (Desfazer e Refazer)", desc: "Desfaz a última ação na bancada (↩) ou refaz a ação revertida (↪)." },
+      { icon: "✋", name: "Mover Peças", desc: "Arraste Flip-Flops e portas pela folha ou arraste o fundo para navegar lateralmente." },
+      { icon: "🔌", name: "Ligar Fio (Pino a Pino)", desc: "Toque em um pino de saída (amarelo) e depois em um pino de entrada (azul) para conectar." },
+      { icon: "🧽", name: "Apagar", desc: "Toque em uma peça, em um fio ou em um pino para remover conexões." },
+      { icon: "JK", name: "Flip-Flop JK Mestre-Escravo", desc: "Ativo na borda de descida do CLK. PRN e CLRN são ativos em 0 (nunca ligue ambos em 0!)." },
+      { icon: "N2..N6", name: "Portas NAND (2, 3, 4 e 6 entradas)", desc: "Saída vai para 0 apenas quando todas as entradas valem 1 — usada no CLEAR/PRESET de contadores." },
+      { icon: "AND / OR", name: "Portas AND2 e OR2", desc: "Combinação lógica de 2 entradas (ex.: seletor de contagem crescente/decrescente ou detector de pulso)." },
+      { icon: "NOT", name: "Inversor NOT", desc: "Inverte o sinal lógico (0 vira 1, 1 vira 0) — útil em Shift Right (~DATA) e detectores de borda." },
+      { icon: "⚡ / ⏚", name: "VCC (1) e GND (0)", desc: "Fontes extras de nível lógico alto (1) e baixo (0) para ligar em J, K, PRN ou CLRN." },
+      { icon: "🗑️", name: "Limpar Bancada", desc: "Apaga todas as peças e fios adicionados (pode ser desfeito com ↩)." }
+    ]);
+  }
+
+  bindEv("btnFsmUndo", "click", () => fsmCtrl.undo());
+  bindEv("btnFsmRedo", "click", () => fsmCtrl.redo());
+  bindEv("btnFsmToolsHelp", "click", showFsmToolsGuide);
   ensureTransitionCondButton();
   bindEv("btnFsmTransitionCond", "click", function () {
     fsmCtrl.editSelectedTransition();
@@ -1163,6 +1377,9 @@
     btn.addEventListener("click", () => jkCtrl.setTool(btn.getAttribute("data-jk-tool")));
   });
 
+  bindEv("btnJkUndo", "click", () => jkCtrl.undo());
+  bindEv("btnJkRedo", "click", () => jkCtrl.redo());
+  bindEv("btnJkToolsHelp", "click", showJkToolsGuide);
   bindEv("btnJkClear", "click", () => jkCtrl.clearCircuit());
   bindEv("jkZoomIn", "click", () => jkCtrl.zoomIn());
   bindEv("jkZoomOut", "click", () => jkCtrl.zoomOut());
@@ -1270,9 +1487,10 @@
 
   // Boot
   try {
-    setupCollapsiblePanel("fsmToolbox", "btnToggleFsmToolbox", "sdPaint98_fsmToolbox_col", false);
-    setupCollapsiblePanel("jkToolbox", "btnToggleJkToolbox", "sdPaint98_jkToolbox_col", false);
-    setupCollapsiblePanel("fsmPaletteBar", "btnToggleFsmPalette", "sdPaint98_fsmPalette_col", true);
+    setupCollapsiblePanel("fsmToolbox", "btnToggleFsmToolbox", "veriGame_fsmToolbox_hidden_v2", false, "btnExpandFsmToolbox");
+    setupCollapsiblePanel("jkToolbox", "btnToggleJkToolbox", "veriGame_jkToolbox_hidden_v2", false, "btnExpandJkToolbox");
+    setupCollapsiblePanel("fsmPaletteBar", "btnToggleFsmPalette", "veriGame_fsmPalette_col", true);
+    setupDeviceBackButton();
     renderMenu();
   } catch (err) {
     const box = document.getElementById("menuTabFsm");

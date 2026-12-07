@@ -551,10 +551,14 @@ window.JKEngine = (function () {
     const compLayer = opts.compLayer;
     const onStatus = opts.onStatus || function () {};
     const onProbeUpdate = opts.onProbeUpdate || function () {};
+    const onHistoryChange = opts.onHistoryChange || function () {};
 
+    const MAX_HISTORY = 50;
     let levelInstance = null;
     let comps = [];
     let wires = [];
+    let undoStack = [];
+    let redoStack = [];
     let activeTool = "select";
     let wireStart = null;
     let zoom = 0.85;
@@ -563,6 +567,60 @@ window.JKEngine = (function () {
     let nextId = 1;
     let liveSim = null;
     let selectedCompId = null;
+
+    function cloneSnapshot() {
+      return JSON.stringify({ comps: comps, wires: wires });
+    }
+
+    function notifyHistory() {
+      onHistoryChange(undoStack.length > 0, redoStack.length > 0);
+    }
+
+    function pushHistory(customSnap) {
+      const snap = customSnap !== undefined ? customSnap : cloneSnapshot();
+      if (undoStack.length > 0 && undoStack[undoStack.length - 1] === snap) {
+        redoStack = [];
+        notifyHistory();
+        return;
+      }
+      undoStack.push(snap);
+      if (undoStack.length > MAX_HISTORY) undoStack.shift();
+      redoStack = [];
+      notifyHistory();
+    }
+
+    function clearHistory() {
+      undoStack = [];
+      redoStack = [];
+      notifyHistory();
+    }
+
+    function restoreSnapshot(snap) {
+      const data = JSON.parse(snap);
+      comps = data.comps || [];
+      wires = data.wires || [];
+      wireStart = null;
+      if (selectedCompId && !comps.some(c => c.id === selectedCompId)) selectedCompId = null;
+      rebuildSim(true);
+      render();
+      notifyHistory();
+    }
+
+    function undo() {
+      if (undoStack.length === 0) return false;
+      redoStack.push(cloneSnapshot());
+      restoreSnapshot(undoStack.pop());
+      onStatus("↩ Ação desfeita na bancada.");
+      return true;
+    }
+
+    function redo() {
+      if (redoStack.length === 0) return false;
+      undoStack.push(cloneSnapshot());
+      restoreSnapshot(redoStack.pop());
+      onStatus("↪ Ação refeita na bancada.");
+      return true;
+    }
 
     function getAllEntities() {
       const list = [];
@@ -724,6 +782,7 @@ window.JKEngine = (function () {
         hitPath.addEventListener("pointerdown", function (ev) {
           if (activeTool === "erase") {
             ev.stopPropagation();
+            pushHistory();
             wires.splice(idx, 1);
             rebuildSim(true);
             render();
@@ -762,6 +821,7 @@ window.JKEngine = (function () {
               onStatus("Terminais fixos de entrada/saída não podem ser apagados.");
               return;
             }
+            pushHistory();
             comps = comps.filter(c => c.id !== ent.id);
             wires = wires.filter(w => !w.from.startsWith(ent.id + ":") && !w.to.startsWith(ent.id + ":"));
             rebuildSim(true);
@@ -801,9 +861,11 @@ window.JKEngine = (function () {
 
     function handlePinTap(pinKey, dir, niceName) {
       if (activeTool === "erase") {
+        const beforeSnap = cloneSnapshot();
         const before = wires.length;
         wires = wires.filter(w => w.from !== pinKey && w.to !== pinKey);
         if (wires.length !== before) {
+          pushHistory(beforeSnap);
           rebuildSim(true);
           render();
           onStatus("Fios do pino " + niceName + " apagados.");
@@ -835,6 +897,7 @@ window.JKEngine = (function () {
 
       const fromKey = wireStart.dir === "out" ? wireStart.key : pinKey;
       const toKey = wireStart.dir === "in" ? wireStart.key : pinKey;
+      pushHistory();
       wires = wires.filter(w => w.to !== toKey);
       wires.push({ from: fromKey, to: toKey });
       wireStart = null;
@@ -848,17 +911,25 @@ window.JKEngine = (function () {
       const startY = startEv.clientY;
       const origX = ent.x;
       const origY = ent.y;
+      const beforeSnap = cloneSnapshot();
+      let moved = false;
 
       function onMove(ev) {
         const dx = (ev.clientX - startX) / zoom;
         const dy = (ev.clientY - startY) / zoom;
-        ent.x = Math.max(0, Math.min(1180, Math.round((origX + dx) / 10) * 10));
-        ent.y = Math.max(0, Math.min(640, Math.round((origY + dy) / 10) * 10));
-        render();
+        const nx = Math.max(0, Math.min(1180, Math.round((origX + dx) / 10) * 10));
+        const ny = Math.max(0, Math.min(640, Math.round((origY + dy) / 10) * 10));
+        if (nx !== ent.x || ny !== ent.y) {
+          ent.x = nx;
+          ent.y = ny;
+          moved = true;
+          render();
+        }
       }
       function onUp() {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        if (moved) pushHistory(beforeSnap);
       }
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -866,9 +937,10 @@ window.JKEngine = (function () {
 
     let panState = null;
     viewport.addEventListener("pointerdown", function (ev) {
-      if (ev.target.closest(".jk-comp") || ev.target.closest(".jk-pin")) return;
+      if (ev.target.closest(".jk-comp") || ev.target.closest(".jk-pin") || ev.target.closest(".toolbox-reopen-tab")) return;
 
       if (activeTool.startsWith("add:")) {
+        pushHistory();
         const compType = activeTool.slice(4);
         const rect = sheet.getBoundingClientRect();
         const x = Math.round(((ev.clientX - rect.left) / zoom - COMP_DEFS[compType].w / 2) / 10) * 10;
@@ -908,6 +980,7 @@ window.JKEngine = (function () {
       wireStart = null;
       selectedCompId = null;
       nextId = 1;
+      clearHistory();
       setTool("select");
       rebuildSim(false);
       fitView();
@@ -917,6 +990,7 @@ window.JKEngine = (function () {
 
     function loadSolution() {
       if (!levelInstance || !levelInstance.solutionCircuit) return;
+      pushHistory();
       comps = JSON.parse(JSON.stringify(levelInstance.solutionCircuit.comps));
       wires = JSON.parse(JSON.stringify(levelInstance.solutionCircuit.wires));
       nextId = comps.length + 10;
@@ -928,6 +1002,8 @@ window.JKEngine = (function () {
     }
 
     function clearCircuit() {
+      if (comps.length === 0 && wires.length === 0) return;
+      pushHistory();
       comps = [];
       wires = [];
       wireStart = null;
@@ -973,6 +1049,8 @@ window.JKEngine = (function () {
       loadSolution,
       clearCircuit,
       setTool,
+      undo,
+      redo,
       pulseClock,
       resetSim,
       toggleInteractiveInput,

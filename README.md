@@ -1,4 +1,4 @@
-# SD Paint 98 (Android APK Offline)
+# VeriGame (Android APK Offline)
 
 Jogo educativo interativo de **Sistemas Digitais (IF675)** com visual clássico **MS Paint (Windows 95/98)**, 100% offline e sem anúncios.
 
@@ -11,8 +11,8 @@ Jogo educativo interativo de **Sistemas Digitais (IF675)** com visual clássico 
 ## Como gerar o APK de graça (sem Android Studio)
 1. Crie um repositório no **GitHub** (pode ser privado ou público).
 2. Envie todos os arquivos deste `.zip` para a branch `main` (mantenha a pasta oculta `.github/workflows/build-apk.yml`).
-3. Acesse a aba **Actions** no GitHub → clique em **Build SD Paint 98 Android APK** → aguarde o check verde (~3 min).
-4. Role até **Artifacts** e baixe `SD-Paint-98-debug-apk`.
+3. Acesse a aba **Actions** no GitHub → clique em **Build VeriGame Android APK** → aguarde o check verde (~3 min).
+4. Role até **Artifacts** e baixe `VeriGame-debug-apk`.
 5. Extraia `app-debug.apk`, transfira para o celular Android (Moto G) e instale.
 
 ## Testar direto no navegador (PC ou celular)
