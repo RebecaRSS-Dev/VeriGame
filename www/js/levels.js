@@ -1007,7 +1007,7 @@ endmodule`
               ],
               transitions: [
                 { id: "t0", from: "s0", to: "s1", cond: "!rst" },
-                { id: "t1", from: "s1", to: "s1", cond: "!rst (cicla 0.." + (p.d3 - 1) + ")" },
+                { id: "t1", from: "s1", to: "s1", cond: "!rst" },
                 { id: "t2", from: "s1", to: "s0", cond: "rst == 1" }
               ]
             },
@@ -1304,7 +1304,7 @@ endmodule`
                     { id: "t0", from: "s0", to: "s1", cond: "I == 1" },
                     { id: "t1", from: "s1", to: "s2", cond: "I == 1" },
                     { id: "t2", from: "s1", to: "s0", cond: "I == 0" },
-                    { id: "t3", from: "s2", to: "s0", cond: "I == 0 (SAIDA++)" },
+                    { id: "t3", from: "s2", to: "s0", cond: "I == 0" },
                     { id: "t4", from: "s2", to: "s3", cond: "I == 1" },
                     { id: "t5", from: "s3", to: "s0", cond: "I == 0" }
                   ]
@@ -1312,7 +1312,7 @@ endmodule`
                     { id: "t0", from: "s0", to: "s1", cond: "I == 1" },
                     { id: "t1", from: "s1", to: "s2", cond: "I == 1" },
                     { id: "t2", from: "s2", to: "s3", cond: "I == 1" },
-                    { id: "t3", from: "s3", to: "s0", cond: "I == 0 (SAIDA++)" },
+                    { id: "t3", from: "s3", to: "s0", cond: "I == 0" },
                     { id: "t4", from: "s3", to: "s4", cond: "I == 1" },
                     { id: "t5", from: "s4", to: "s0", cond: "I == 0" }
                   ]
@@ -2153,9 +2153,103 @@ endmodule`
     ];
   }
 
+  function getDiagramToolkit(inst) {
+    if (!inst) return { exampleCond: "ex: entrada == 1", vars: [], values: [] };
+    const vars = [];
+    const values = [];
+    const seenVar = new Set();
+    const seenVal = new Set();
+
+    function addVar(name, desc, kind) {
+      if (!name || seenVar.has(name)) return;
+      seenVar.add(name);
+      vars.push({ name, desc: desc || "", kind: kind || "in" });
+    }
+    function addVal(val, desc) {
+      const s = String(val);
+      if (seenVal.has(s)) return;
+      seenVal.add(s);
+      values.push({ val: s, desc: desc || "" });
+    }
+
+    (inst.inputs || []).forEach(inp => {
+      if (inp.name !== inst.clock) {
+        addVar(inp.name, inp.desc || "Entrada", "in");
+      }
+    });
+
+    addVal("0", "Nível baixo");
+    addVal("1", "Nível alto");
+
+    const cfg = inst.testConfig || {};
+    const t = inst.testType || "";
+    let exampleCond = "ex: condicao == 1";
+
+    if (t === "debouncing" || t === "debouncing_rstn") {
+      addVar("contador", "Ciclos de debouncing", "aux");
+      addVar("tempo", "Alias de contador", "aux");
+      if (cfg.cycles) addVal(cfg.cycles, "Ciclos do debouncing");
+      exampleCond = "ex: " + (cfg.btn || "A") + " == 0";
+    } else if (t === "semaforo") {
+      addVar("contador", "Contador de ciclos", "aux");
+      addVar("fim", "Fim do tempo do estado", "aux");
+      if (cfg.cVerde) addVal(cfg.cVerde, "Tempo Verde");
+      if (cfg.cAmarelo) addVal(cfg.cAmarelo, "Tempo Amarelo");
+      if (cfg.cVermelho) addVal(cfg.cVermelho, "Tempo Vermelho");
+      exampleCond = "ex: contador == " + (cfg.cVerde || 1200000000);
+    } else if (t === "contador4s") {
+      addVar("contador", "Ciclos do temporizador", "aux");
+      addVar("M", "Saída contadora", "aux");
+      if (cfg.cycles) addVal(cfg.cycles, "Ciclos do intervalo");
+      if (cfg.maxVal) addVal(cfg.maxVal, "Limite máximo de M");
+      exampleCond = "ex: RST == 1";
+    } else if (t === "ecu") {
+      addVar("portas_abertas", "~P1 | ~P2 | ~M", "aux");
+      addVar("contador", "Ciclos da sirene (1s)", "aux");
+      if (cfg.cycles) addVal(cfg.cycles, "Ciclos da sirene");
+      exampleCond = "ex: IG == 1 && portas_abertas";
+    } else if (t === "arcondicionado") {
+      addVar("contador", "Ciclos de monitoramento", "aux");
+      if (cfg.cycles) addVal(cfg.cycles, "Ciclos de leitura");
+      if (cfg.tMin !== undefined) addVal(cfg.tMin, "Temp. mín (°C)");
+      if (cfg.tMax !== undefined) addVal(cfg.tMax, "Temp. máx (°C)");
+      exampleCond = "ex: M > " + (cfg.tMax || 25) + " && contador == " + (cfg.cycles || 60000000);
+    } else if (t === "protocolo") {
+      addVar("dado", "Palavra de 4 bits lida", "aux");
+      addVar("i", "Índice do bit (0..3)", "aux");
+      addVal("3", "Último bit (i == 3)");
+      if (cfg.key1Str) addVal("4'b" + cfg.key1Str, "Tecla 1 (S=1)");
+      if (cfg.key2Str) addVal("4'b" + cfg.key2Str, "Tecla 2 (S=0)");
+      exampleCond = "ex: Data == 0";
+    } else if (t === "multiplos") {
+      if (cfg.divM) addVal(cfg.divM, "Divisor de M");
+      if (cfg.divN) addVal(cfg.divN, "Divisor de N");
+      exampleCond = "ex: Reset == 1";
+    } else if (t === "divfreq_multi") {
+      if (cfg.d3) addVal(cfg.d3 - 1, "Último estado");
+      exampleCond = "ex: rst == 0";
+    } else if (t === "divfreq_exact") {
+      addVar("cont", "Contador de ciclos", "aux");
+      if (cfg.half) addVal(cfg.half - 1, "Meio período - 1");
+      if (cfg.half) addVal(cfg.half, "Meio período");
+      exampleCond = "ex: cont == " + ((cfg.half || 5) - 1);
+    } else if (t === "pulsos2") {
+      addVal("15", "Limite máximo (4 bits)");
+      exampleCond = "ex: I == 1";
+    } else if (t === "condicional4s") {
+      addVar("cont", "Contador da janela", "aux");
+      if (cfg.cycles) addVal(cfg.cycles - 1, "Fim da janela (ciclos - 1)");
+      if (cfg.cycles) addVal(cfg.cycles, "Ciclos da janela");
+      exampleCond = "ex: S1 == 1";
+    }
+
+    return { exampleCond, vars, values };
+  }
+
   return {
     fsmLevels: makeFsmLevels(),
     jkLevels: makeJkLevels(),
+    getDiagramToolkit: getDiagramToolkit,
     getAllLevels: function () {
       return this.fsmLevels.concat(this.jkLevels);
     }
