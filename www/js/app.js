@@ -1,29 +1,4 @@
 (function () {
-  function bindEv(id, evt, fn) {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener(evt, fn);
-    return el;
-  }
-
-  function ensureTransitionCondButton() {
-    let btn = document.getElementById("btnFsmTransitionCond");
-    if (btn) return btn;
-    const grid = document.querySelector("#fsmPaneDiagram .toolbox-grid");
-    if (!grid) return null;
-    btn = document.createElement("button");
-    btn.id = "btnFsmTransitionCond";
-    btn.className = "tool-btn tool-btn-wide arrow-cond-btn";
-    btn.disabled = true;
-    btn.title = "Definir condição da seta selecionada";
-    btn.innerHTML = '⚡<span>Condição da Seta</span>';
-    const clearBtn = document.getElementById("btnFsmClearDiagram");
-    if (clearBtn && clearBtn.parentNode === grid) {
-      grid.insertBefore(btn, clearBtn);
-    } else {
-      grid.appendChild(btn);
-    }
-    return btn;
-  }
   const STORAGE_KEY = "sdPaint98_completed_v1";
   let completedSet = new Set();
   try {
@@ -95,8 +70,8 @@
     modalBackdrop.classList.add("hidden");
   }
 
-  if (modalCloseBtn) modalCloseBtn.addEventListener("click", closeModal);
-  if (modalBackdrop) modalBackdrop.addEventListener("click", function (ev) {
+  modalCloseBtn.addEventListener("click", closeModal);
+  modalBackdrop.addEventListener("click", function (ev) {
     if (ev.target === modalBackdrop) closeModal();
   });
 
@@ -480,24 +455,16 @@
   }
 
   function renderMenu() {
-    const fsmList = document.getElementById("menuTabFsm");
-    if (!window.SDLevels || !window.SDLevels.fsmLevels) {
-      if (fsmList) {
-        fsmList.innerHTML = '<div class="bevel-out" style="padding:10px;background:#ffd8d8;color:#800000;font-size:12px;"><strong>Erro:</strong> arquivo <code>www/js/levels.js</code> não foi carregado. Verifique se toda a pasta <code>www/js/</code> foi enviada ao GitHub.</div>';
-      }
-      return;
-    }
     const all = window.SDLevels.getAllLevels();
     const doneCount = all.filter(l => completedSet.has(l.id)).length;
     document.getElementById("progressLabel").textContent = doneCount + " / " + all.length + " fases concluídas";
     document.getElementById("progressFill").style.width = Math.round((doneCount / all.length) * 100) + "%";
 
-    if (fsmList) {
-      fsmList.innerHTML = "";
-      window.SDLevels.fsmLevels.forEach(lvl => {
-        fsmList.appendChild(makeLevelCard(lvl));
-      });
-    }
+    const fsmList = document.getElementById("menuTabFsm");
+    fsmList.innerHTML = "";
+    window.SDLevels.fsmLevels.forEach(lvl => {
+      fsmList.appendChild(makeLevelCard(lvl));
+    });
 
     const jkList = document.getElementById("menuTabJk");
     jkList.innerHTML = "";
@@ -538,11 +505,11 @@
     });
   });
 
-  bindEv("chkDynamicMode", "change", function (ev) {
+  document.getElementById("chkDynamicMode").addEventListener("change", function (ev) {
     dynamicMode = ev.target.checked;
   });
 
-  bindEv("menuResetProgress", "click", function () {
+  document.getElementById("menuResetProgress").addEventListener("click", function () {
     openModal({
       icon: "⚠️",
       title: "Resetar Progresso",
@@ -580,8 +547,8 @@
     });
   }
 
-  bindEv("btnMenuHelp", "click", showHelpModal);
-  bindEv("menuAbout", "click", showHelpModal);
+  document.getElementById("btnMenuHelp").addEventListener("click", showHelpModal);
+  document.getElementById("menuAbout").addEventListener("click", showHelpModal);
 
   // ==================== LEVEL LOADING ====================
   function openLevel(lvlDef, forceReroll) {
@@ -1033,13 +1000,13 @@
     });
   });
 
-  bindEv("btnSyncDiagramToBlocks", "click", syncDiagramToBlocks);
-  bindEv("btnRebuildCodeFromBlocks", "click", function () {
+  document.getElementById("btnSyncDiagramToBlocks").addEventListener("click", syncDiagramToBlocks);
+  document.getElementById("btnRebuildCodeFromBlocks").addEventListener("click", function () {
     codeManuallyEdited = false;
     syncBlocksToCodeEditor();
     document.getElementById("fsmStatus").textContent = "Código regerado a partir dos blocos.";
   });
-  bindEv("verilogCodeEditor", "input", function () {
+  document.getElementById("verilogCodeEditor").addEventListener("input", function () {
     codeManuallyEdited = true;
   });
 
@@ -1063,22 +1030,21 @@
     btn.addEventListener("click", () => fsmCtrl.setTool(btn.getAttribute("data-fsm-tool")));
   });
 
-  ensureTransitionCondButton();
-  bindEv("btnFsmTransitionCond", "click", function () {
+  document.getElementById("btnFsmTransitionCond").addEventListener("click", function () {
     fsmCtrl.editSelectedTransition();
   });
-  bindEv("btnFsmClearDiagram", "click", () => fsmCtrl.clearDiagram());
-  bindEv("fsmZoomIn", "click", () => fsmCtrl.zoomIn());
-  bindEv("fsmZoomOut", "click", () => fsmCtrl.zoomOut());
-  bindEv("fsmZoomReset", "click", () => fsmCtrl.zoomReset());
-  bindEv("btnFsmBack", "click", () => showScreen("menu"));
-  bindEv("btnFsmReroll", "click", () => openLevel(activeLevelDef, true));
-  bindEv("btnFsmTogglePrompt", "click", function () {
+  document.getElementById("btnFsmClearDiagram").addEventListener("click", () => fsmCtrl.clearDiagram());
+  document.getElementById("fsmZoomIn").addEventListener("click", () => fsmCtrl.zoomIn());
+  document.getElementById("fsmZoomOut").addEventListener("click", () => fsmCtrl.zoomOut());
+  document.getElementById("fsmZoomReset").addEventListener("click", () => fsmCtrl.zoomReset());
+  document.getElementById("btnFsmBack").addEventListener("click", () => showScreen("menu"));
+  document.getElementById("btnFsmReroll").addEventListener("click", () => openLevel(activeLevelDef, true));
+  document.getElementById("btnFsmTogglePrompt").addEventListener("click", function () {
     const bar = document.getElementById("fsmEnunciadoBar");
     bar.classList.toggle("collapsed");
     this.textContent = bar.classList.contains("collapsed") ? "Expandir" : "Recolher";
   });
-  bindEv("btnFsmHint", "click", function () {
+  document.getElementById("btnFsmHint").addEventListener("click", function () {
     openModal({
       icon: "💡",
       title: "Dica da Fase",
@@ -1118,9 +1084,9 @@
     });
   }
 
-  bindEv("btnFsmSolution", "click", showFsmSolutionModal);
+  document.getElementById("btnFsmSolution").addEventListener("click", showFsmSolutionModal);
 
-  bindEv("btnFsmValidate", "click", function () {
+  document.getElementById("btnFsmValidate").addEventListener("click", function () {
     const code = codeManuallyEdited
       ? document.getElementById("verilogCodeEditor").value
       : compileBlocksToVerilog();
@@ -1133,25 +1099,25 @@
     btn.addEventListener("click", () => jkCtrl.setTool(btn.getAttribute("data-jk-tool")));
   });
 
-  bindEv("btnJkClear", "click", () => jkCtrl.clearCircuit());
-  bindEv("jkZoomIn", "click", () => jkCtrl.zoomIn());
-  bindEv("jkZoomOut", "click", () => jkCtrl.zoomOut());
-  bindEv("jkZoomReset", "click", () => jkCtrl.zoomReset());
-  bindEv("btnJkPulse", "click", () => jkCtrl.pulseClock());
-  bindEv("btnJkSimReset", "click", () => jkCtrl.resetSim());
-  bindEv("btnJkToggleInput", "click", function () {
+  document.getElementById("btnJkClear").addEventListener("click", () => jkCtrl.clearCircuit());
+  document.getElementById("jkZoomIn").addEventListener("click", () => jkCtrl.zoomIn());
+  document.getElementById("jkZoomOut").addEventListener("click", () => jkCtrl.zoomOut());
+  document.getElementById("jkZoomReset").addEventListener("click", () => jkCtrl.zoomReset());
+  document.getElementById("btnJkPulse").addEventListener("click", () => jkCtrl.pulseClock());
+  document.getElementById("btnJkSimReset").addEventListener("click", () => jkCtrl.resetSim());
+  document.getElementById("btnJkToggleInput").addEventListener("click", function () {
     const v = jkCtrl.toggleInteractiveInput();
     const inDef = activeLevelInst.inputs.find(i => i.id === activeLevelInst.interactiveInput);
     this.textContent = (inDef ? inDef.label.split(" ")[0] : "IN") + ": " + v;
   });
-  bindEv("btnJkBack", "click", () => showScreen("menu"));
-  bindEv("btnJkReroll", "click", () => openLevel(activeLevelDef, true));
-  bindEv("btnJkTogglePrompt", "click", function () {
+  document.getElementById("btnJkBack").addEventListener("click", () => showScreen("menu"));
+  document.getElementById("btnJkReroll").addEventListener("click", () => openLevel(activeLevelDef, true));
+  document.getElementById("btnJkTogglePrompt").addEventListener("click", function () {
     const bar = document.getElementById("jkEnunciadoBar");
     bar.classList.toggle("collapsed");
     this.textContent = bar.classList.contains("collapsed") ? "Expandir" : "Recolher";
   });
-  bindEv("btnJkHint", "click", function () {
+  document.getElementById("btnJkHint").addEventListener("click", function () {
     openModal({
       icon: "💡",
       title: "Dica da Bancada JK",
@@ -1186,9 +1152,9 @@
     });
   }
 
-  bindEv("btnJkSolution", "click", showJkSolutionModal);
+  document.getElementById("btnJkSolution").addEventListener("click", showJkSolutionModal);
 
-  bindEv("btnJkValidate", "click", function () {
+  document.getElementById("btnJkValidate").addEventListener("click", function () {
     const res = jkCtrl.validate();
     showValidationModal(res, showJkSolutionModal);
   });
@@ -1239,13 +1205,5 @@
   }
 
   // Boot
-  try {
-    renderMenu();
-  } catch (err) {
-    const box = document.getElementById("menuTabFsm");
-    if (box) {
-      box.innerHTML = '<div class="bevel-out" style="padding:10px;background:#ffd8d8;color:#800000;font-size:12px;"><strong>Erro ao iniciar menu:</strong> ' +
-        escapeHtml(err && err.message ? err.message : String(err)) + '</div>';
-    }
-  }
+  renderMenu();
 })();

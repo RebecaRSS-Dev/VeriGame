@@ -232,9 +232,7 @@ html, body {
 /* Menu Screen Content */
 .menu-content {
   flex: 1;
-  min-height: 0;
   overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
   padding: 8px;
   display: flex;
   flex-direction: column;
@@ -246,7 +244,6 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  flex-shrink: 0;
 }
 
 .hero-row {
@@ -302,7 +299,6 @@ html, body {
   justify-content: space-between;
   gap: 8px;
   cursor: pointer;
-  flex-shrink: 0;
 }
 
 .level-card:active {

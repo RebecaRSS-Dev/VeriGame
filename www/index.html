@@ -295,19 +295,6 @@
     </div>
   </div>
 
-  <script>
-    window.__sdPaintErrors = [];
-    window.addEventListener("error", function (ev) {
-      var msg = (ev && ev.message ? ev.message : "Erro ao carregar script") +
-        (ev && ev.filename ? " (" + ev.filename.split("/").pop() + ":" + ev.lineno + ")" : "");
-      window.__sdPaintErrors.push(msg);
-      var box = document.getElementById("menuTabFsm");
-      if (box && box.children.length === 0) {
-        box.innerHTML = '<div class="bevel-out" style="padding:10px;background:#ffd8d8;color:#800000;font-size:12px;">' +
-          '<strong>Erro ao carregar as fases:</strong><br>' + msg + '</div>';
-      }
-    });
-  </script>
   <script src="js/levels.js"></script>
   <script src="js/verilogEngine.js"></script>
   <script src="js/fsmEngine.js"></script>
