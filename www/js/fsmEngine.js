@@ -14,6 +14,7 @@ window.FSMEngine = (function () {
     const onStatus = opts.onStatus || function () {};
     const onEditState = opts.onEditState || function () {};
     const onEditTransition = opts.onEditTransition || function () {};
+    const onSelectionChange = opts.onSelectionChange || function () {};
 
     let states = [];
     let transitions = [];
@@ -21,11 +22,63 @@ window.FSMEngine = (function () {
     let activeColor = "#ffffff";
     let arrowSourceId = null;
     let selectedStateId = null;
+    let selectedTransitionId = null;
     let zoom = 0.85;
     let panX = 10;
     let panY = 10;
     let nextId = 1;
     let currentLevel = null;
+
+    function getExamplePhrase() {
+      if (window.SDLevels && window.SDLevels.getDiagramToolkit && currentLevel) {
+        return window.SDLevels.getDiagramToolkit(currentLevel).exampleCond || "ex: entrada == 1";
+      }
+      return "ex: entrada == 1";
+    }
+
+    function normalizeAngle(deg) {
+      let a = ((deg % 360) + 360) % 360;
+      if (a > 180) a -= 360;
+      return a;
+    }
+
+    function getSelectedTransitionInfo() {
+      if (!selectedTransitionId) return null;
+      const tr = transitions.find(t => t.id === selectedTransitionId);
+      if (!tr) return null;
+      const fromState = states.find(s => s.id === tr.from) || null;
+      const toState = states.find(s => s.id === tr.to) || null;
+      if (!fromState || !toState) return null;
+      return { tr, fromState, toState };
+    }
+
+    function notifySelection() {
+      onSelectionChange(getSelectedTransitionInfo());
+    }
+
+    function selectTransition(trId) {
+      selectedTransitionId = trId;
+      if (trId) {
+        selectedStateId = null;
+        arrowSourceId = null;
+      }
+      render();
+      notifySelection();
+      const info = getSelectedTransitionInfo();
+      if (info) {
+        const dirTxt = info.fromState.id === info.toState.id
+          ? info.fromState.name + " ↻ " + info.toState.name + " (auto-laço)"
+          : info.fromState.name + " → " + info.toState.name;
+        onStatus("Seta selecionada: " + dirTxt + " — arraste/rotacione a caixinha ou toque em ⚡ Condição.");
+      }
+    }
+
+    function clearTransitionSelection() {
+      if (selectedTransitionId !== null) {
+        selectedTransitionId = null;
+        notifySelection();
+      }
+    }
 
     function initPalette() {
       paletteEl.innerHTML = "";
@@ -67,20 +120,126 @@ window.FSMEngine = (function () {
         btn.classList.toggle("active", btn.getAttribute("data-fsm-tool") === tool);
       });
       const hints = {
-        select: "Arraste estados ou arraste o fundo para mover a folha",
+        select: "Arraste estados/caixinhas ou toque numa seta para usar ⚡ Condição",
         state: "Toque em qualquer ponto da folha branca para criar um Estado",
         arrow: "Toque no estado de ORIGEM → depois no estado de DESTINO",
-        edit: "Toque em uma bolha de estado ou rótulo de seta para editar",
+        edit: "Toque em uma bolha de estado para editar nome e saídas",
         initial: "Toque em um estado para marcá-lo como Estado Inicial (Reset)",
-        erase: "Toque em um estado ou seta para apagar"
+        erase: "Toque em um estado, seta ou caixinha para apagar"
       };
       const hintEl = document.getElementById("fsmToolHint");
-      if (hintEl) hintEl.textContent = hints[tool] || "";
+      if (hintEl && !selectedTransitionId) hintEl.textContent = hints[tool] || "";
       render();
     }
 
     function getStateCenter(st) {
       return { x: st.x + 50, y: st.y + 30 };
+    }
+
+    function computeTransitionGeometry(tr, sFrom, sTo) {
+      const p1 = getStateCenter(sFrom);
+      const p2 = getStateCenter(sTo);
+      let d = "";
+      let lx = 0, ly = 0;
+
+      if (sFrom.id === sTo.id) {
+        d = "M " + (p1.x - 16) + " " + (p1.y - 26) +
+            " C " + (p1.x - 46) + " " + (p1.y - 84) + ", " +
+            (p1.x + 46) + " " + (p1.y - 84) + ", " +
+            (p1.x + 16) + " " + (p1.y - 26);
+        lx = p1.x;
+        ly = p1.y - 74;
+      } else {
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const hasReverse = transitions.some(o => o.from === tr.to && o.to === tr.from);
+        const curve = hasReverse ? 42 : 14;
+        const nx = -uy;
+        const ny = ux;
+        const sx = p1.x + ux * 46 + nx * (hasReverse ? 10 : 0);
+        const sy = p1.y + uy * 28 + ny * (hasReverse ? 10 : 0);
+        const ex = p2.x - ux * 48 + nx * (hasReverse ? 10 : 0);
+        const ey = p2.y - uy * 30 + ny * (hasReverse ? 10 : 0);
+        const cx = (sx + ex) / 2 + nx * curve;
+        const cy = (sy + ey) / 2 + ny * curve;
+        d = "M " + sx + " " + sy + " Q " + cx + " " + cy + " " + ex + " " + ey;
+        lx = (sx + 2 * cx + ex) / 4;
+        ly = (sy + 2 * cy + ey) / 4;
+      }
+
+      const ox = Number.isFinite(tr.boxOffsetX) ? tr.boxOffsetX : 0;
+      const oy = Number.isFinite(tr.boxOffsetY) ? tr.boxOffsetY : 0;
+      const bx = Math.max(40, Math.min(920, lx + ox));
+      const by = Math.max(28, Math.min(730, ly + oy));
+      return { d, lx, ly, bx, by, hasOffset: Math.hypot(bx - lx, by - ly) > 10 };
+    }
+
+    function escapeHtml(s) {
+      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function startDragState(st, startEv) {
+      const sx = startEv.clientX;
+      const sy = startEv.clientY;
+      const ox = st.x;
+      const oy = st.y;
+      function onMove(ev) {
+        st.x = Math.max(10, Math.min(840, Math.round((ox + (ev.clientX - sx) / zoom) / 10) * 10));
+        st.y = Math.max(10, Math.min(680, Math.round((oy + (ev.clientY - sy) / zoom) / 10) * 10));
+        render();
+      }
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      }
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    }
+
+    function startDragCondBox(tr, startEv, wasSelected) {
+      const sx = startEv.clientX;
+      const sy = startEv.clientY;
+      const baseOx = Number.isFinite(tr.boxOffsetX) ? tr.boxOffsetX : 0;
+      const baseOy = Number.isFinite(tr.boxOffsetY) ? tr.boxOffsetY : 0;
+      let moved = false;
+
+      function onMove(ev) {
+        const dxScreen = ev.clientX - sx;
+        const dyScreen = ev.clientY - sy;
+        if (!moved && Math.hypot(dxScreen, dyScreen) > 5) {
+          moved = true;
+          if (selectedTransitionId !== tr.id) {
+            selectedTransitionId = tr.id;
+            selectedStateId = null;
+            notifySelection();
+          }
+        }
+        if (moved) {
+          tr.boxOffsetX = Math.round((baseOx + dxScreen / zoom) / 4) * 4;
+          tr.boxOffsetY = Math.round((baseOy + dyScreen / zoom) / 4) * 4;
+          render();
+        }
+      }
+
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (moved) {
+          onStatus("Caixinha reposicionada (ligada à seta).");
+        } else {
+          if (wasSelected) {
+            editSelectedTransition();
+          } else {
+            selectTransition(tr.id);
+          }
+        }
+      }
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
     }
 
     function render() {
@@ -89,6 +248,9 @@ window.FSMEngine = (function () {
         <defs>
           <marker id="fsmArrowHead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
             <polygon points="0 0, 10 3.5, 0 7" fill="#000080" />
+          </marker>
+          <marker id="fsmArrowHeadSelected" markerWidth="11" markerHeight="8" refX="9.5" refY="4" orient="auto">
+            <polygon points="0 0, 11 4, 0 8" fill="#d00000" />
           </marker>
           <marker id="fsmResetArrow" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
             <polygon points="0 0, 10 3.5, 0 7" fill="#c00000" />
@@ -120,105 +282,164 @@ window.FSMEngine = (function () {
         svg.appendChild(rTxt);
       }
 
-      // Draw transitions
-      transitions.forEach(tr => {
+      // Draw transitions (selected last so it renders on top)
+      const orderedTransitions = transitions.slice().sort((a, b) => {
+        const aSel = a.id === selectedTransitionId ? 1 : 0;
+        const bSel = b.id === selectedTransitionId ? 1 : 0;
+        return aSel - bSel;
+      });
+
+      const examplePhrase = getExamplePhrase();
+
+      orderedTransitions.forEach(tr => {
         const sFrom = states.find(s => s.id === tr.from);
         const sTo = states.find(s => s.id === tr.to);
         if (!sFrom || !sTo) return;
-        const p1 = getStateCenter(sFrom);
-        const p2 = getStateCenter(sTo);
+        const isSelected = tr.id === selectedTransitionId;
+        const geom = computeTransitionGeometry(tr, sFrom, sTo);
 
-        let d = "";
-        let lx = 0, ly = 0;
-
-        if (sFrom.id === sTo.id) {
-          d = "M " + (p1.x - 16) + " " + (p1.y - 26) +
-              " C " + (p1.x - 42) + " " + (p1.y - 78) + ", " +
-              (p1.x + 42) + " " + (p1.y - 78) + ", " +
-              (p1.x + 16) + " " + (p1.y - 26);
-          lx = p1.x;
-          ly = p1.y - 68;
-        } else {
-          const dx = p2.x - p1.x;
-          const dy = p2.y - p1.y;
-          const dist = Math.hypot(dx, dy) || 1;
-          const ux = dx / dist;
-          const uy = dy / dist;
-          const hasReverse = transitions.some(o => o.from === tr.to && o.to === tr.from);
-          const curve = hasReverse ? 28 : 12;
-          const nx = -uy;
-          const ny = ux;
-          const sx = p1.x + ux * 46 + nx * (hasReverse ? 8 : 0);
-          const sy = p1.y + uy * 28 + ny * (hasReverse ? 8 : 0);
-          const ex = p2.x - ux * 48 + nx * (hasReverse ? 8 : 0);
-          const ey = p2.y - uy * 30 + ny * (hasReverse ? 8 : 0);
-          const cx = (sx + ex) / 2 + nx * curve;
-          const cy = (sy + ey) / 2 + ny * curve;
-          d = "M " + sx + " " + sy + " Q " + cx + " " + cy + " " + ex + " " + ey;
-          lx = (sx + 2 * cx + ex) / 4;
-          ly = (sy + 2 * cy + ey) / 4;
-        }
-
+        // Arrow path
         const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        path.setAttribute("d", d);
+        path.setAttribute("d", geom.d);
         path.setAttribute("fill", "none");
-        path.setAttribute("stroke", "#000080");
-        path.setAttribute("stroke-width", "2");
-        path.setAttribute("marker-end", "url(#fsmArrowHead)");
+        path.setAttribute("stroke", isSelected ? "#d00000" : "#000080");
+        path.setAttribute("stroke-width", isSelected ? "3.5" : "2");
+        path.setAttribute("marker-end", isSelected ? "url(#fsmArrowHeadSelected)" : "url(#fsmArrowHead)");
         svg.appendChild(path);
 
+        function eraseThisTransition() {
+          const wasSelected = tr.id === selectedTransitionId;
+          transitions = transitions.filter(x => x.id !== tr.id);
+          if (wasSelected) selectedTransitionId = null;
+          render();
+          notifySelection();
+          onChange();
+          onStatus("Seta e caixinha apagadas.");
+        }
+
         const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
-        hit.setAttribute("d", d);
+        hit.setAttribute("d", geom.d);
         hit.setAttribute("fill", "none");
         hit.setAttribute("stroke", "transparent");
-        hit.setAttribute("stroke-width", "16");
+        hit.setAttribute("stroke-width", "20");
         hit.style.cursor = "pointer";
         hit.addEventListener("pointerdown", function (ev) {
           ev.stopPropagation();
-          if (activeTool === "erase") {
-            transitions = transitions.filter(x => x.id !== tr.id);
-            render();
-            onChange();
-            onStatus("Transição apagada.");
-          } else {
-            onEditTransition(tr, states, function () { render(); onChange(); });
-          }
+          if (activeTool === "erase") eraseThisTransition();
+          else selectTransition(tr.id);
         });
         svg.appendChild(hit);
 
-        const labelText = tr.cond || "1";
-        const boxW = Math.max(30, labelText.length * 6.5 + 10);
-        const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-        rect.setAttribute("x", lx - boxW / 2);
-        rect.setAttribute("y", ly - 10);
-        rect.setAttribute("width", boxW);
-        rect.setAttribute("height", 17);
-        rect.setAttribute("fill", "#ffffe0");
-        rect.setAttribute("stroke", "#404040");
-        rect.setAttribute("stroke-width", "1");
-        rect.style.cursor = "pointer";
-        rect.addEventListener("pointerdown", function (ev) {
+        // Tether line linking moved caixinha to its exact arrow midpoint
+        if (geom.hasOffset) {
+          const tether = document.createElementNS("http://www.w3.org/2000/svg", "line");
+          tether.setAttribute("x1", geom.lx);
+          tether.setAttribute("y1", geom.ly);
+          tether.setAttribute("x2", geom.bx);
+          tether.setAttribute("y2", geom.by);
+          tether.setAttribute("stroke", isSelected ? "#d00000" : "#606080");
+          tether.setAttribute("stroke-width", isSelected ? "1.6" : "1.2");
+          tether.setAttribute("stroke-dasharray", "4 3");
+          tether.setAttribute("pointer-events", "none");
+          svg.appendChild(tether);
+
+          const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+          dot.setAttribute("cx", geom.lx);
+          dot.setAttribute("cy", geom.ly);
+          dot.setAttribute("r", "3.2");
+          dot.setAttribute("fill", isSelected ? "#d00000" : "#000080");
+          dot.setAttribute("pointer-events", "none");
+          svg.appendChild(dot);
+        }
+
+        // Draggable & Rotatable Caixinha attached to this arrow
+        const isPh = !!tr.isPlaceholder || !tr.cond || !tr.cond.trim();
+        const rot = Number.isFinite(tr.rotation) ? tr.rotation : 0;
+        const boxEl = document.createElement("div");
+        boxEl.className = "fsm-cond-box" + (isPh ? " placeholder" : "") + (isSelected ? " selected" : "");
+        boxEl.style.left = geom.bx + "px";
+        boxEl.style.top = geom.by + "px";
+        boxEl.style.transform = "translate(-50%, -50%) rotate(" + rot + "deg)";
+
+        const arrowSym = sFrom.id === sTo.id ? "↻" : "→";
+        const dirHeader = isSelected
+          ? '<div class="fsm-cond-box-dir">' + escapeHtml(sFrom.name) + " " + arrowSym + " " + escapeHtml(sTo.name) + "</div>"
+          : "";
+        const displayTxt = isPh ? examplePhrase : tr.cond;
+        boxEl.innerHTML = dirHeader + '<div class="fsm-cond-box-text">' + escapeHtml(displayTxt) + "</div>";
+
+        boxEl.addEventListener("pointerdown", function (ev) {
           ev.stopPropagation();
           if (activeTool === "erase") {
-            transitions = transitions.filter(x => x.id !== tr.id);
-            render();
-            onChange();
-          } else {
-            onEditTransition(tr, states, function () { render(); onChange(); });
+            eraseThisTransition();
+            return;
           }
+          startDragCondBox(tr, ev, isSelected);
         });
-        svg.appendChild(rect);
 
-        const txt = document.createElementNS("http://www.w3.org/2000/svg", "text");
-        txt.setAttribute("x", lx);
-        txt.setAttribute("y", ly + 2);
-        txt.setAttribute("text-anchor", "middle");
-        txt.setAttribute("font-size", "10");
-        txt.setAttribute("font-family", "Courier New, monospace");
-        txt.setAttribute("font-weight", "bold");
-        txt.setAttribute("pointer-events", "none");
-        txt.textContent = labelText;
-        svg.appendChild(txt);
+        nodesLayer.appendChild(boxEl);
+
+        // Floating quick rotate & edit mini-bar when this arrow's caixinha is selected
+        if (isSelected) {
+          const mini = document.createElement("div");
+          mini.className = "fsm-box-mini-bar";
+          mini.style.left = geom.bx + "px";
+          mini.style.top = Math.max(30, geom.by - 28) + "px";
+
+          const btnRotL = document.createElement("button");
+          btnRotL.className = "fsm-box-mini-btn";
+          btnRotL.title = "Girar -15°";
+          btnRotL.textContent = "⟲";
+          btnRotL.addEventListener("pointerdown", e => e.stopPropagation());
+          btnRotL.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            tr.rotation = normalizeAngle((tr.rotation || 0) - 15);
+            render();
+            onStatus("Caixinha rotacionada para " + tr.rotation + "°.");
+          });
+
+          const btnRotR = document.createElement("button");
+          btnRotR.className = "fsm-box-mini-btn";
+          btnRotR.title = "Girar +15°";
+          btnRotR.textContent = "⟳";
+          btnRotR.addEventListener("pointerdown", e => e.stopPropagation());
+          btnRotR.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            tr.rotation = normalizeAngle((tr.rotation || 0) + 15);
+            render();
+            onStatus("Caixinha rotacionada para " + tr.rotation + "°.");
+          });
+
+          const btnCenter = document.createElement("button");
+          btnCenter.className = "fsm-box-mini-btn";
+          btnCenter.title = "Centralizar na seta e zerar rotação";
+          btnCenter.textContent = "⌖";
+          btnCenter.addEventListener("pointerdown", e => e.stopPropagation());
+          btnCenter.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            tr.boxOffsetX = 0;
+            tr.boxOffsetY = 0;
+            tr.rotation = 0;
+            render();
+            onStatus("Caixinha centralizada na seta (0°).");
+          });
+
+          const btnOpenPopup = document.createElement("button");
+          btnOpenPopup.className = "fsm-box-mini-btn edit-trigger";
+          btnOpenPopup.title = "Abrir ferramentas da caixinha";
+          btnOpenPopup.textContent = "⚡ Editar";
+          btnOpenPopup.addEventListener("pointerdown", e => e.stopPropagation());
+          btnOpenPopup.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            editSelectedTransition();
+          });
+
+          mini.appendChild(btnRotL);
+          mini.appendChild(btnRotR);
+          mini.appendChild(btnCenter);
+          mini.appendChild(btnOpenPopup);
+          nodesLayer.appendChild(mini);
+        }
       });
 
       // Draw state bubbles
@@ -239,13 +460,17 @@ window.FSMEngine = (function () {
           ev.stopPropagation();
           if (activeTool === "erase") {
             states = states.filter(s => s.id !== st.id);
+            const removedSel = transitions.some(t => t.id === selectedTransitionId && (t.from === st.id || t.to === st.id));
             transitions = transitions.filter(t => t.from !== st.id && t.to !== st.id);
+            if (removedSel) selectedTransitionId = null;
             render();
+            notifySelection();
             onChange();
             onStatus("Estado '" + st.name + "' apagado.");
             return;
           }
           if (activeTool === "initial") {
+            clearTransitionSelection();
             states.forEach(s => { s.initial = (s.id === st.id); });
             render();
             onChange();
@@ -253,30 +478,50 @@ window.FSMEngine = (function () {
             return;
           }
           if (activeTool === "edit") {
+            clearTransitionSelection();
+            selectedStateId = st.id;
+            render();
             onEditState(st, function () { render(); onChange(); });
             return;
           }
           if (activeTool === "arrow") {
             if (!arrowSourceId) {
+              clearTransitionSelection();
               arrowSourceId = st.id;
               render();
               onStatus("Origem: " + st.name + " → toque no estado de destino (ou no mesmo para auto-laço).");
             } else {
-              const newTr = { id: "tr_" + (nextId++), from: arrowSourceId, to: st.id, cond: "1" };
+              const newTr = {
+                id: "tr_" + (nextId++),
+                from: arrowSourceId,
+                to: st.id,
+                cond: "",
+                isPlaceholder: true,
+                boxOffsetX: 0,
+                boxOffsetY: 0,
+                rotation: 0
+              };
               transitions.push(newTr);
               arrowSourceId = null;
+              selectedStateId = null;
+              selectedTransitionId = newTr.id;
               render();
+              notifySelection();
               onChange();
-              onEditTransition(newTr, states, function () { render(); onChange(); });
+              const srcSt = states.find(s => s.id === newTr.from);
+              onStatus("Seta (" + (srcSt ? srcSt.name : "?") + " → " + st.name + ") criada com caixinha no meio! Arraste, rotacione ou toque em ⚡ para definir o causador.");
             }
             return;
           }
+          clearTransitionSelection();
           selectedStateId = st.id;
+          render();
           startDragState(st, ev);
         });
 
         el.addEventListener("dblclick", function (ev) {
           ev.stopPropagation();
+          clearTransitionSelection();
           onEditState(st, function () { render(); onChange(); });
         });
 
@@ -284,32 +529,11 @@ window.FSMEngine = (function () {
       });
     }
 
-    function escapeHtml(s) {
-      return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-
-    function startDragState(st, startEv) {
-      const sx = startEv.clientX;
-      const sy = startEv.clientY;
-      const ox = st.x;
-      const oy = st.y;
-      function onMove(ev) {
-        st.x = Math.max(10, Math.min(840, Math.round((ox + (ev.clientX - sx) / zoom) / 10) * 10));
-        st.y = Math.max(10, Math.min(680, Math.round((oy + (ev.clientY - sy) / zoom) / 10) * 10));
-        render();
-      }
-      function onUp() {
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", onUp);
-      }
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", onUp);
-    }
-
     let panState = null;
     viewport.addEventListener("pointerdown", function (ev) {
-      if (ev.target.closest(".fsm-state-node")) return;
+      if (ev.target.closest(".fsm-state-node") || ev.target.closest(".fsm-cond-box") || ev.target.closest(".fsm-box-mini-bar")) return;
       if (activeTool === "state") {
+        clearTransitionSelection();
         const rect = sheet.getBoundingClientRect();
         const x = Math.max(10, Math.round(((ev.clientX - rect.left) / zoom - 50) / 10) * 10);
         const y = Math.max(10, Math.round(((ev.clientY - rect.top) / zoom - 30) / 10) * 10);
@@ -329,6 +553,12 @@ window.FSMEngine = (function () {
         onEditState(st, function () { render(); onChange(); });
         return;
       }
+      if (selectedTransitionId !== null || selectedStateId !== null) {
+        selectedTransitionId = null;
+        selectedStateId = null;
+        render();
+        notifySelection();
+      }
       panState = { sx: ev.clientX, sy: ev.clientY, ox: panX, oy: panY };
     });
 
@@ -340,27 +570,52 @@ window.FSMEngine = (function () {
     });
     window.addEventListener("pointerup", function () { panState = null; });
 
+    function editSelectedTransition() {
+      const info = getSelectedTransitionInfo();
+      if (!info) return false;
+      onEditTransition(info.tr, states, function () {
+        render();
+        notifySelection();
+        onChange();
+      });
+      return true;
+    }
+
     function loadLevel(lvl) {
       currentLevel = lvl;
       states = [];
       transitions = [];
       selectedStateId = null;
+      selectedTransitionId = null;
       arrowSourceId = null;
       nextId = 1;
       setTool("state");
       fitView();
       render();
+      notifySelection();
       onChange();
     }
 
     function loadSolution() {
       if (!currentLevel || !currentLevel.solutionDiagram) return;
       states = JSON.parse(JSON.stringify(currentLevel.solutionDiagram.states));
-      transitions = JSON.parse(JSON.stringify(currentLevel.solutionDiagram.transitions));
+      transitions = JSON.parse(JSON.stringify(currentLevel.solutionDiagram.transitions)).map(tr => ({
+        id: tr.id,
+        from: tr.from,
+        to: tr.to,
+        cond: tr.cond || "1",
+        isPlaceholder: false,
+        boxOffsetX: tr.boxOffsetX || 0,
+        boxOffsetY: tr.boxOffsetY || 0,
+        rotation: tr.rotation || 0
+      }));
+      selectedStateId = null;
+      selectedTransitionId = null;
       nextId = states.length + transitions.length + 10;
       setTool("select");
       fitView();
       render();
+      notifySelection();
       onChange();
     }
 
@@ -368,8 +623,10 @@ window.FSMEngine = (function () {
       states = [];
       transitions = [];
       selectedStateId = null;
+      selectedTransitionId = null;
       arrowSourceId = null;
       render();
+      notifySelection();
       onChange();
       onStatus("Diagrama limpo.");
     }
@@ -382,6 +639,8 @@ window.FSMEngine = (function () {
       clearDiagram,
       setTool,
       render,
+      getSelectedTransition: getSelectedTransitionInfo,
+      editSelectedTransition,
       getData: function () { return { states, transitions }; },
       zoomIn: function () { zoom = Math.min(1.6, zoom + 0.15); applyTransform(); },
       zoomOut: function () { zoom = Math.max(0.45, zoom - 0.15); applyTransform(); },
