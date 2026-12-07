@@ -817,31 +817,597 @@ window.VerilogEngine = (function () {
     };
   }
 
-  function runTestbench(code, diagramData, levelInstance) {
-    const diagramErrors = [];
+  function parseConditionExpr(exprStr) {
+    const cleaned = stripComments(exprStr || "").trim();
+    if (!cleaned) return { ok: false, error: "Condição vazia." };
+    const tokens = tokenize(cleaned);
+    if (tokens.length === 0) return { ok: false, error: "Condição vazia." };
+    let pos = 0;
+    const identifiers = new Set();
+
+    function peek(off) { return tokens[pos + (off || 0)] || null; }
+    function next() { return tokens[pos++] || null; }
+    function match(val) {
+      const t = peek();
+      if (t && t.value === val) { pos++; return t; }
+      return null;
+    }
+
+    function parseExpr() { return parseTernary(); }
+    function parseTernary() {
+      let node = parseOr();
+      if (match("?")) {
+        const tBranch = parseExpr();
+        if (!match(":")) throw new Error("Esperado ':' no operador ternário.");
+        const fBranch = parseTernary();
+        return { kind: "ternary", cond: node, thenExpr: tBranch, elseExpr: fBranch };
+      }
+      return node;
+    }
+    function parseOr() {
+      let left = parseAnd();
+      while (match("||")) left = { kind: "bin", op: "||", left, right: parseAnd() };
+      return left;
+    }
+    function parseAnd() {
+      let left = parseBitOr();
+      while (match("&&")) left = { kind: "bin", op: "&&", left, right: parseBitOr() };
+      return left;
+    }
+    function parseBitOr() {
+      let left = parseBitXor();
+      while (match("|")) left = { kind: "bin", op: "|", left, right: parseBitXor() };
+      return left;
+    }
+    function parseBitXor() {
+      let left = parseBitAnd();
+      while (match("^")) left = { kind: "bin", op: "^", left, right: parseBitAnd() };
+      return left;
+    }
+    function parseBitAnd() {
+      let left = parseEq();
+      while (match("&")) left = { kind: "bin", op: "&", left, right: parseEq() };
+      return left;
+    }
+    function parseEq() {
+      let left = parseRel();
+      while (peek() && ["==", "!=", "===", "!=="].includes(peek().value)) {
+        const op = next().value;
+        left = { kind: "bin", op, left, right: parseRel() };
+      }
+      return left;
+    }
+    function parseRel() {
+      let left = parseShift();
+      while (peek() && ["<", ">", "<=", ">="].includes(peek().value)) {
+        const op = next().value;
+        left = { kind: "bin", op, left, right: parseShift() };
+      }
+      return left;
+    }
+    function parseShift() {
+      let left = parseAdd();
+      while (peek() && ["<<", ">>"].includes(peek().value)) {
+        const op = next().value;
+        left = { kind: "bin", op, left, right: parseAdd() };
+      }
+      return left;
+    }
+    function parseAdd() {
+      let left = parseMul();
+      while (peek() && (peek().value === "+" || peek().value === "-")) {
+        const op = next().value;
+        left = { kind: "bin", op, left, right: parseMul() };
+      }
+      return left;
+    }
+    function parseMul() {
+      let left = parseUnary();
+      while (peek() && ["*", "/", "%"].includes(peek().value)) {
+        const op = next().value;
+        left = { kind: "bin", op, left, right: parseUnary() };
+      }
+      return left;
+    }
+    function parseUnary() {
+      if (peek() && ["!", "~", "-", "+"].includes(peek().value)) {
+        const op = next().value;
+        return { kind: "unary", op, arg: parseUnary() };
+      }
+      return parsePrimary();
+    }
+    function parsePrimary() {
+      const t = peek();
+      if (!t) throw new Error("Expressão incompleta (falta operando ou valor).");
+      if (t.type === "num") {
+        next();
+        return { kind: "num", value: t.value };
+      }
+      if (match("(")) {
+        const e = parseExpr();
+        if (!match(")")) throw new Error("Falta fechar parêntese ')'.");
+        return e;
+      }
+      if (t.type === "id") {
+        next();
+        identifiers.add(t.value);
+        if (match("[")) {
+          const idx = parseExpr();
+          if (!match("]")) throw new Error("Falta fechar colchete ']'.");
+          return { kind: "index", name: t.value, idx };
+        }
+        return { kind: "id", name: t.value };
+      }
+      throw new Error("Token inesperado '" + t.value + "'.");
+    }
+
+    try {
+      const ast = parseExpr();
+      if (pos < tokens.length) {
+        throw new Error("Símbolo inesperado '" + tokens[pos].value + "' após a expressão (faltou um operador lógico como && ou ||?).");
+      }
+      return { ok: true, ast, identifiers: Array.from(identifiers) };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  }
+
+  function evalCondAst(node, env, widthsMap) {
+    if (!node) return 0;
+    switch (node.kind) {
+      case "num": return node.value;
+      case "id": return env[node.name] !== undefined ? env[node.name] : 0;
+      case "index": {
+        const base = env[node.name] !== undefined ? env[node.name] : 0;
+        const idx = evalCondAst(node.idx, env, widthsMap);
+        return (base >>> idx) & 1;
+      }
+      case "unary": {
+        const a = evalCondAst(node.arg, env, widthsMap);
+        if (node.op === "!") return a ? 0 : 1;
+        if (node.op === "~") {
+          const w = node.arg.kind === "id" && widthsMap && widthsMap[node.arg.name] ? widthsMap[node.arg.name] : 1;
+          return maskWidth(~a, w);
+        }
+        if (node.op === "-") return -a;
+        return a;
+      }
+      case "bin": {
+        const a = evalCondAst(node.left, env, widthsMap);
+        const b = evalCondAst(node.right, env, widthsMap);
+        switch (node.op) {
+          case "+": return a + b;
+          case "-": return a - b;
+          case "*": return a * b;
+          case "/": return b ? Math.trunc(a / b) : 0;
+          case "%": return b ? (a % b) : 0;
+          case "&": return (a & b) >>> 0;
+          case "|": return (a | b) >>> 0;
+          case "^": return (a ^ b) >>> 0;
+          case "&&": return (a && b) ? 1 : 0;
+          case "||": return (a || b) ? 1 : 0;
+          case "==": case "===": return a === b ? 1 : 0;
+          case "!=": case "!==": return a !== b ? 1 : 0;
+          case "<": return a < b ? 1 : 0;
+          case "<=": return a <= b ? 1 : 0;
+          case ">": return a > b ? 1 : 0;
+          case ">=": return a >= b ? 1 : 0;
+          case "<<": return (a << b) >>> 0;
+          case ">>": return a >>> b;
+          default: return 0;
+        }
+      }
+      case "ternary":
+        return evalCondAst(node.cond, env, widthsMap)
+          ? evalCondAst(node.thenExpr, env, widthsMap)
+          : evalCondAst(node.elseExpr, env, widthsMap);
+      default: return 0;
+    }
+  }
+
+  function validateDiagram(diagramData, levelInstance, verilogAst) {
     if (!diagramData || !diagramData.states || diagramData.states.length < levelInstance.minStates) {
-      diagramErrors.push(
-        "Diagrama de Estados incompleto: adicione pelo menos " + levelInstance.minStates +
-        " estados na Aba 1 (atual: " + (diagramData && diagramData.states ? diagramData.states.length : 0) + ")."
-      );
-    } else {
-      if (!diagramData.states.some(s => s.initial)) {
-        diagramErrors.push("Diagrama de Estados sem estado inicial marcado (use a ferramenta 🚩 Inicial na Aba 1).");
+      return {
+        ok: false,
+        title: "Diagrama de Estados Incompleto",
+        details: "Adicione pelo menos " + levelInstance.minStates + " estados na Aba 1 (atual: " +
+          (diagramData && diagramData.states ? diagramData.states.length : 0) + ")."
+      };
+    }
+
+    const states = diagramData.states;
+    const transitions = diagramData.transitions || [];
+    const initState = states.find(s => s.initial);
+    if (!initState) {
+      return {
+        ok: false,
+        title: "Diagrama sem Estado Inicial",
+        details: "Marque qual estado é o inicial (Reset) usando a ferramenta 🚩 Inicial na Aba 1."
+      };
+    }
+
+    if (transitions.length < levelInstance.minStates - 1) {
+      return {
+        ok: false,
+        title: "Faltam Setas no Diagrama",
+        details: "Conecte as setas de transição (➡️ Seta) entre os estados e defina a caixinha de cada seta."
+      };
+    }
+
+    const stateMap = {};
+    states.forEach(s => { stateMap[s.id] = s; });
+
+    // Build allowed identifiers & bit-widths for condition evaluation
+    const allowedIds = new Set(["contador", "cont", "tempo", "count", "fim", "portas_abertas", "dado", "i"]);
+    const widthsMap = {};
+    (levelInstance.inputs || []).forEach(inp => {
+      allowedIds.add(inp.name);
+      widthsMap[inp.name] = inp.width || 1;
+    });
+    (levelInstance.outputs || []).forEach(out => {
+      allowedIds.add(out.name);
+      widthsMap[out.name] = out.width || 1;
+    });
+    if (window.SDLevels && window.SDLevels.getDiagramToolkit) {
+      const tk = window.SDLevels.getDiagramToolkit(levelInstance);
+      (tk.vars || []).forEach(v => allowedIds.add(v.name));
+    }
+    if (verilogAst) {
+      Object.keys(verilogAst.ports || {}).forEach(k => { allowedIds.add(k); widthsMap[k] = verilogAst.ports[k].width || 1; });
+      Object.keys(verilogAst.regs || {}).forEach(k => { allowedIds.add(k); widthsMap[k] = verilogAst.regs[k].width || 1; });
+      Object.keys(verilogAst.wires || {}).forEach(k => { allowedIds.add(k); widthsMap[k] = verilogAst.wires[k].width || 1; });
+      Object.keys(verilogAst.params || {}).forEach(k => allowedIds.add(k));
+    }
+
+    const parsedTransitions = [];
+    for (const tr of transitions) {
+      const sFrom = stateMap[tr.from];
+      const sTo = stateMap[tr.to];
+      if (!sFrom || !sTo) continue;
+      const dirLabel = sFrom.name + " → " + sTo.name;
+
+      if (tr.isPlaceholder || !tr.cond || !tr.cond.trim()) {
+        return {
+          ok: false,
+          title: "Caixinha de Seta Não Definida",
+          details: "A seta (" + dirLabel + ") ainda está apenas com a frase de exemplo!\n" +
+            "Toque na caixinha dessa seta (ou em ⚡ Condição da Seta) e defina o que causa essa mudança de estado."
+        };
       }
-      if (!diagramData.transitions || diagramData.transitions.length < levelInstance.minStates - 1) {
-        diagramErrors.push("Conecte as transições (setas ➡️) entre os estados no Diagrama da Aba 1.");
+
+      const parsed = parseConditionExpr(tr.cond);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          title: "Erro na Caixinha da Seta (" + dirLabel + ")",
+          details: "Condição escrita: \"" + tr.cond + "\"\nErro: " + parsed.error
+        };
+      }
+
+      for (const id of parsed.identifiers) {
+        if (!allowedIds.has(id)) {
+          return {
+            ok: false,
+            title: "Variável Desconhecida na Seta (" + dirLabel + ")",
+            details: "A caixinha usa '" + id + "', que não faz parte das variáveis desta fase (nem foi declarada no Verilog). Use as variáveis pré-criadas no pop-up da caixinha."
+          };
+        }
+      }
+
+      parsedTransitions.push({ tr, from: tr.from, to: tr.to, ast: parsed.ast, raw: tr.cond });
+    }
+
+    // Build executable graph helper
+    function makeEnv(baseEnv, counterVal, fimVal) {
+      const e = Object.assign({}, baseEnv || {});
+      const cv = counterVal !== undefined ? counterVal : 0;
+      e.contador = cv;
+      e.cont = cv;
+      e.tempo = cv;
+      e.count = cv;
+      if (fimVal !== undefined) e.fim = fimVal;
+      if (e.P1 !== undefined || e.P2 !== undefined || e.M !== undefined) {
+        const p1 = e.P1 !== undefined ? e.P1 : 1;
+        const p2 = e.P2 !== undefined ? e.P2 : 1;
+        const pm = e.M !== undefined ? e.M : 1;
+        e.portas_abertas = (!p1 || !p2 || !pm) ? 1 : 0;
+      }
+      return e;
+    }
+
+    function stepGraph(curId, env) {
+      const outs = parsedTransitions.filter(pt => pt.from === curId);
+      const firedMove = outs.filter(pt => pt.to !== curId && evalCondAst(pt.ast, env, widthsMap) !== 0);
+      if (firedMove.length > 0) return firedMove[0].to;
+      return curId;
+    }
+
+    function settleGraph(startId, env, maxHops) {
+      let cur = startId;
+      const visited = new Set([cur]);
+      for (let h = 0; h < (maxHops || 4); h++) {
+        const nxt = stepGraph(cur, env);
+        if (nxt === cur || visited.has(nxt)) break;
+        cur = nxt;
+        visited.add(cur);
+      }
+      return cur;
+    }
+
+    const t = levelInstance.testType;
+    const cfg = levelInstance.testConfig || {};
+
+    if (t === "debouncing" || t === "debouncing_rstn") {
+      const btn = cfg.btn || "A";
+      const rstName = levelInstance.reset;
+      const baseReleased = {};
+      baseReleased[btn] = 1;
+      if (rstName) baseReleased[rstName] = cfg.resetActive === 0 ? 1 : 0;
+      const basePressed = Object.assign({}, baseReleased);
+      basePressed[btn] = 0;
+
+      // 1. With button released, must stay in initial state
+      const idleNext = stepGraph(initState.id, makeEnv(baseReleased, 0));
+      if (idleNext !== initState.id) {
+        return {
+          ok: false,
+          title: "Diagrama dispara com botão solto",
+          details: "Com o botão solto (" + btn + " == 1), o estado inicial '" + initState.name +
+            "' disparou uma seta para '" + stateMap[idleNext].name + "'. A transição inicial só deve ocorrer quando o botão for pressionado (" + btn + " == 0)."
+        };
+      }
+
+      // 2. Pressing button must leave initial state -> debounce state
+      const debId = stepGraph(initState.id, makeEnv(basePressed, 0));
+      if (debId === initState.id) {
+        return {
+          ok: false,
+          title: "Diagrama não sai do estado inicial ao apertar o botão",
+          details: "Ao pressionar " + btn + " == 0 no estado '" + initState.name +
+            "', nenhuma seta foi ativada. Verifique a direção da seta e a condição na caixinha (ex.: " + btn + " == 0)."
+        };
+      }
+
+      // 3. Before reaching cycles (50%), must remain waiting in debounce state
+      const earlyNext = stepGraph(debId, makeEnv(basePressed, Math.floor(cfg.cycles * 0.5)));
+      if (earlyNext !== debId) {
+        return {
+          ok: false,
+          title: "Tempo de debouncing incorreto no diagrama",
+          details: "No estado '" + stateMap[debId].name + "', a seta disparou antes de completar os " +
+            cfg.cycles.toLocaleString("pt-BR") + " ciclos (testado em " + Math.floor(cfg.cycles * 0.5).toLocaleString("pt-BR") +
+            " ciclos). Verifique a caixinha de tempo!"
+        };
+      }
+
+      // 4. At exact cycles with button pressed, must advance out of debounce
+      const afterDeb = stepGraph(debId, makeEnv(basePressed, cfg.cycles));
+      if (afterDeb === debId) {
+        return {
+          ok: false,
+          title: "Seta de fim do debouncing não disparou no diagrama",
+          details: "Após completar " + cfg.cycles.toLocaleString("pt-BR") + " ciclos no estado '" + stateMap[debId].name +
+            "' com " + btn + " == 0, nenhuma seta avançou para o próximo estado. Confira o valor de ciclos na caixinha!"
+        };
+      }
+
+      // 5. Settle while button held (e.g., VERIFICA -> ACAO -> SOLTAR), then releasing button must trigger a transition
+      const heldState = settleGraph(afterDeb, makeEnv(basePressed, cfg.cycles), 3);
+      const afterRelease = stepGraph(heldState, makeEnv(baseReleased, 0));
+      if (afterRelease === heldState) {
+        return {
+          ok: false,
+          title: "Falta condição de soltar botão no diagrama",
+          details: "No estado '" + stateMap[heldState].name + "', ao soltar o botão (" + btn +
+            " == 1), nenhuma seta foi ativada para encerrar o clique."
+        };
+      }
+    } else if (t === "semaforo") {
+      const env = { rst: 0 };
+      const sV = initState.id;
+      if (stepGraph(sV, makeEnv(env, Math.floor(cfg.cVerde * 0.5), 0)) !== sV) {
+        return { ok: false, title: "Tempo do VERDE errado no diagrama", details: "A seta saindo de '" + stateMap[sV].name + "' disparou antes de completar " + cfg.cVerde.toLocaleString("pt-BR") + " ciclos." };
+      }
+      const sA = stepGraph(sV, makeEnv(env, cfg.cVerde, 1));
+      if (sA === sV) {
+        return { ok: false, title: "Seta VERDE → AMARELO não disparou", details: "Após " + cfg.cVerde.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sV].name + "', nenhuma seta avançou para o estado Amarelo." };
+      }
+      if (stepGraph(sA, makeEnv(env, Math.floor(cfg.cAmarelo * 0.5), 0)) !== sA) {
+        return { ok: false, title: "Tempo do AMARELO errado no diagrama", details: "A seta saindo de '" + stateMap[sA].name + "' disparou antes de completar " + cfg.cAmarelo.toLocaleString("pt-BR") + " ciclos." };
+      }
+      const sR = stepGraph(sA, makeEnv(env, cfg.cAmarelo, 1));
+      if (sR === sA || sR === sV) {
+        return { ok: false, title: "Seta AMARELO → VERMELHO falhou", details: "Após " + cfg.cAmarelo.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sA].name + "', a seta deve levar ao 3º estado (Vermelho)." };
+      }
+      if (stepGraph(sR, makeEnv(env, Math.floor(cfg.cVermelho * 0.5), 0)) !== sR) {
+        return { ok: false, title: "Tempo do VERMELHO errado no diagrama", details: "A seta saindo de '" + stateMap[sR].name + "' disparou antes de completar " + cfg.cVermelho.toLocaleString("pt-BR") + " ciclos." };
+      }
+      const backV = stepGraph(sR, makeEnv(env, cfg.cVermelho, 1));
+      if (backV !== sV) {
+        return { ok: false, title: "Seta VERMELHO → VERDE falhou", details: "Após " + cfg.cVermelho.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sR].name + "', a seta deve retornar ao estado inicial '" + stateMap[sV].name + "'." };
+      }
+    } else if (t === "contador4s") {
+      const s0 = initState.id;
+      if (stepGraph(s0, makeEnv({ RST: 0, M: 0 }, Math.floor(cfg.cycles * 0.5))) !== s0) {
+        return { ok: false, title: "Temporizador adiantado no diagrama", details: "A seta saindo de '" + stateMap[s0].name + "' disparou antes de completar " + cfg.cycles.toLocaleString("pt-BR") + " ciclos." };
+      }
+      const sInc = stepGraph(s0, makeEnv({ RST: 0, M: 0 }, cfg.cycles));
+      if (sInc === s0) {
+        return { ok: false, title: "Seta de incremento não disparou", details: "Com RST == 0 e contador == " + cfg.cycles.toLocaleString("pt-BR") + ", o diagrama não saiu de '" + stateMap[s0].name + "'." };
+      }
+      const sRst = stepGraph(s0, makeEnv({ RST: 1, M: 5 }, 0));
+      if (sRst === s0) {
+        return { ok: false, title: "Seta de pulso RST não disparou", details: "Com RST == 1 em '" + stateMap[s0].name + "', nenhuma seta foi ativada para tratar o pulso de reset." };
+      }
+      const afterRstLow = settleGraph(sRst, makeEnv({ RST: 0, M: 5 }, 0), 3);
+      if (afterRstLow !== s0) {
+        return { ok: false, title: "Retorno após pulso RST (0→1→0) falhou", details: "Após RST voltar para 0 a partir de '" + stateMap[sRst].name + "', o diagrama não retornou ao estado inicial '" + stateMap[s0].name + "'." };
+      }
+    } else if (t === "ecu") {
+      const sOff = initState.id;
+      if (stepGraph(sOff, makeEnv({ rst: 0, IG: 0, P1: 1, P2: 1, M: 1 }, 0)) !== sOff) {
+        return { ok: false, title: "ECU ligou com ignição desligada no diagrama", details: "Com IG == 0, o diagrama não deve sair de '" + stateMap[sOff].name + "'." };
+      }
+      const sNorm = stepGraph(sOff, makeEnv({ rst: 0, IG: 1, P1: 1, P2: 1, M: 1 }, 0));
+      if (sNorm === sOff) {
+        return { ok: false, title: "Seta DESLIGADO → NORMAL falhou", details: "Com IG == 1 e todas as portas fechadas (P1=P2=M=1), nenhuma seta saiu de '" + stateMap[sOff].name + "'." };
+      }
+      const sSirOn = stepGraph(sNorm, makeEnv({ rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, 0));
+      if (sSirOn === sNorm || sSirOn === sOff) {
+        return { ok: false, title: "Seta NORMAL → SIRENE_LIGADA falhou", details: "Ao abrir uma porta (P1 == 0) com IG == 1 no estado '" + stateMap[sNorm].name + "', o diagrama não transicionou para o estado de sirene." };
+      }
+      if (stepGraph(sSirOn, makeEnv({ rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, Math.floor(cfg.cycles * 0.5))) !== sSirOn) {
+        return { ok: false, title: "Tempo da sirene incorreto no diagrama", details: "A sirene trocou de estado antes de completar " + cfg.cycles.toLocaleString("pt-BR") + " ciclos." };
+      }
+      const sSirOff = stepGraph(sSirOn, makeEnv({ rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, cfg.cycles));
+      if (sSirOff === sSirOn || sSirOff === sNorm || sSirOff === sOff) {
+        return { ok: false, title: "Seta de piscada da sirene falhou", details: "Após " + cfg.cycles.toLocaleString("pt-BR") + " ciclos com porta aberta em '" + stateMap[sSirOn].name + "', nenhuma seta levou ao estado de sirene desligada." };
+      }
+      const sSirBack = stepGraph(sSirOff, makeEnv({ rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, cfg.cycles));
+      if (sSirBack !== sSirOn) {
+        return { ok: false, title: "Retorno da piscada da sirene falhou", details: "Após " + cfg.cycles.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sSirOff].name + "', a seta deve voltar para '" + stateMap[sSirOn].name + "'." };
+      }
+      if (stepGraph(sSirOn, makeEnv({ rst: 0, IG: 1, P1: 1, P2: 1, M: 1 }, 0)) !== sNorm) {
+        return { ok: false, title: "Retorno ao NORMAL ao fechar portas falhou", details: "Ao fechar todas as portas em '" + stateMap[sSirOn].name + "', o diagrama deve voltar para '" + stateMap[sNorm].name + "'." };
+      }
+    } else if (t === "arcondicionado") {
+      const sOff = initState.id;
+      const mid = Math.floor((cfg.tMin + cfg.tMax) / 2);
+      if (stepGraph(sOff, makeEnv({ Reset: 0, M: cfg.tMax + 3 }, Math.floor(cfg.cycles * 0.5))) !== sOff) {
+        return { ok: false, title: "Leitura antes do período no diagrama", details: "O compressor ligou antes de completar " + cfg.cycles.toLocaleString("pt-BR") + " ciclos." };
+      }
+      const sOn = stepGraph(sOff, makeEnv({ Reset: 0, M: cfg.tMax + 3 }, cfg.cycles));
+      if (sOn === sOff) {
+        return { ok: false, title: "Seta para ligar compressor não disparou", details: "Com M > " + cfg.tMax + " e contador == " + cfg.cycles.toLocaleString("pt-BR") + ", o diagrama não saiu de '" + stateMap[sOff].name + "'." };
+      }
+      if (stepGraph(sOn, makeEnv({ Reset: 0, M: mid }, cfg.cycles)) !== sOn) {
+        return { ok: false, title: "Falha na histerese do diagrama", details: "Na faixa intermediária (M == " + mid + "°C), o estado '" + stateMap[sOn].name + "' não deveria desligar o compressor." };
+      }
+      const backOff = stepGraph(sOn, makeEnv({ Reset: 0, M: cfg.tMin - 2 }, cfg.cycles));
+      if (backOff !== sOff) {
+        return { ok: false, title: "Seta para desligar compressor falhou", details: "Com M < " + cfg.tMin + " e contador == " + cfg.cycles.toLocaleString("pt-BR") + ", o diagrama deve voltar para '" + stateMap[sOff].name + "'." };
+      }
+    } else if (t === "protocolo") {
+      const sStart = initState.id;
+      if (stepGraph(sStart, makeEnv({ Reset: 0, Data: 1, i: 0, dado: 0 }, 0)) !== sStart) {
+        return { ok: false, title: "Protocolo disparou sem bit Start (Data==0)", details: "Com Data == 1, o diagrama deve aguardar em '" + stateMap[sStart].name + "'." };
+      }
+      const sLer = stepGraph(sStart, makeEnv({ Reset: 0, Data: 0, i: 0, dado: 0 }, 0));
+      if (sLer === sStart) {
+        return { ok: false, title: "Bit Start (Data == 0) não ativou seta", details: "Com Data == 0 em '" + stateMap[sStart].name + "', nenhuma seta avançou para leitura dos bits." };
+      }
+      // Walk to STOP either via i==3 or 4 chained bit states
+      let sStop = sLer;
+      for (let step = 0; step < 5; step++) {
+        const nxt = stepGraph(sStop, makeEnv({ Reset: 0, Data: 1, i: Math.min(3, step), dado: cfg.key1 }, 0));
+        if (nxt === sStop && step < 3) continue;
+        sStop = nxt;
+        const outsFromStop = parsedTransitions.filter(pt => pt.from === sStop && pt.to !== sStop);
+        if (outsFromStop.some(pt => evalCondAst(pt.ast, makeEnv({ Reset: 0, Data: 1, i: 3, dado: cfg.key1 }, 0), widthsMap) !== 0 &&
+                                     evalCondAst(pt.ast, makeEnv({ Reset: 0, Data: 1, i: 3, dado: cfg.key2 }, 0), widthsMap) === 0)) {
+          break;
+        }
+      }
+      const sKey1 = stepGraph(sStop, makeEnv({ Reset: 0, Data: 1, i: 3, dado: cfg.key1 }, 0));
+      const sKey2 = stepGraph(sStop, makeEnv({ Reset: 0, Data: 1, i: 3, dado: cfg.key2 }, 0));
+      if (sKey1 === sStop || sKey2 === sStop || sKey1 === sKey2) {
+        return { ok: false, title: "Decodificação das teclas no diagrama falhou", details: "No estado de verificação ('" + stateMap[sStop].name + "'), as setas devem diferenciar dado == 4'b" + cfg.key1Str + " (Tecla 1) e dado == 4'b" + cfg.key2Str + " (Tecla 2)." };
+      }
+    } else if (t === "multiplos") {
+      const s0 = initState.id;
+      if (stepGraph(s0, makeEnv({ Reset: 0, ABCD: 6 }, 0)) !== s0) {
+        return { ok: false, title: "Iniciou sem pulso de Reset no diagrama", details: "Antes de Reset == 1, o diagrama deve aguardar em '" + stateMap[s0].name + "'." };
+      }
+      const s1 = stepGraph(s0, makeEnv({ Reset: 1, ABCD: 6 }, 0));
+      if (s1 === s0) {
+        return { ok: false, title: "Pulso Reset == 1 não ativou seta", details: "Com Reset == 1 em '" + stateMap[s0].name + "', nenhuma seta avançou." };
+      }
+      const s2 = stepGraph(s1, makeEnv({ Reset: 0, ABCD: 6 }, 0));
+      if (s2 === s1 || s2 === s0) {
+        return { ok: false, title: "Descida do pulso Reset (1→0) falhou", details: "Quando Reset volta para 0 em '" + stateMap[s1].name + "', o diagrama deve entrar no estado de avaliação." };
+      }
+    } else if (t === "divfreq_multi") {
+      const s0 = initState.id;
+      const s1 = stepGraph(s0, makeEnv({ rst: 0 }, 0));
+      if (s1 === s0) {
+        return { ok: false, title: "Diagrama do divisor travado em " + stateMap[s0].name, details: "Com rst == 0, o diagrama deve sair do estado inicial '" + stateMap[s0].name + "'." };
+      }
+    } else if (t === "divfreq_exact") {
+      const s0 = initState.id;
+      if (stepGraph(s0, makeEnv({ reset: 0 }, 0)) !== s0) {
+        return { ok: false, title: "Divisor trocou de estado cedo demais no diagrama", details: "Com cont == 0, o diagrama deve permanecer em '" + stateMap[s0].name + "'." };
+      }
+      let s1 = stepGraph(s0, makeEnv({ reset: 0 }, cfg.half - 1));
+      if (s1 === s0) s1 = stepGraph(s0, makeEnv({ reset: 0 }, cfg.half));
+      if (s1 === s0) {
+        return { ok: false, title: "Transição de meio período não disparou no diagrama", details: "Ao atingir meio período (cont == " + (cfg.half - 1) + "), a seta saindo de '" + stateMap[s0].name + "' deve levar ao 2º estado." };
+      }
+      let back = stepGraph(s1, makeEnv({ reset: 0 }, cfg.half - 1));
+      if (back === s1) back = stepGraph(s1, makeEnv({ reset: 0 }, cfg.half));
+      if (back !== s0) {
+        return { ok: false, title: "Retorno do divisor no diagrama falhou", details: "Ao atingir meio período em '" + stateMap[s1].name + "', a seta deve retornar para '" + stateMap[s0].name + "'." };
+      }
+    } else if (t === "pulsos2") {
+      const s0 = initState.id;
+      if (stepGraph(s0, makeEnv({ rst: 0, I: 0 }, 0)) !== s0) {
+        return { ok: false, title: "Diagrama saiu de " + stateMap[s0].name + " com I == 0", details: "Enquanto I == 0, o detector de pulsos deve ficar no estado inicial." };
+      }
+      let cur = s0;
+      const seen = [s0];
+      for (let k = 0; k < cfg.pulseLen; k++) {
+        const nxt = stepGraph(cur, makeEnv({ rst: 0, I: 1 }, 0));
+        if (nxt === cur || seen.includes(nxt)) {
+          return { ok: false, title: "Cadeia de pulso incompleta no diagrama", details: "No ciclo #" + (k + 1) + " com I == 1 (a partir de '" + stateMap[cur].name + "'), a seta não avançou para um novo estado de contagem." };
+        }
+        cur = nxt;
+        seen.push(cur);
+      }
+      if (stepGraph(cur, makeEnv({ rst: 0, I: 0 }, 0)) !== s0) {
+        return { ok: false, title: "Fim de pulso válido (I == 0) falhou no diagrama", details: "Após " + cfg.pulseLen + " ciclos em I == 1 (estado '" + stateMap[cur].name + "'), quando I == 0 a seta deve retornar a '" + stateMap[s0].name + "'." };
+      }
+      const sOver = stepGraph(cur, makeEnv({ rst: 0, I: 1 }, 0));
+      if (sOver === cur || seen.includes(sOver)) {
+        return { ok: false, title: "Falta estado de descarte para pulso maior que " + cfg.pulseLen, details: "Se I continuar em 1 no estado '" + stateMap[cur].name + "', a seta deve levar a um estado de descarte (ex.: MAIOR)." };
+      }
+    } else if (t === "condicional4s") {
+      const s0 = initState.id;
+      if (stepGraph(s0, makeEnv({ RST: 0, S1: 0 }, 0)) !== s0) {
+        return { ok: false, title: "Diagrama disparou sem pulso em S1", details: "Com S1 == 0 e início da janela, o diagrama deve ficar em '" + stateMap[s0].name + "'." };
+      }
+      const sHigh = stepGraph(s0, makeEnv({ RST: 0, S1: 1 }, 1));
+      if (sHigh === s0) {
+        return { ok: false, title: "Subida de S1 (0→1) não ativou seta", details: "Com S1 == 1 em '" + stateMap[s0].name + "', nenhuma seta avançou." };
+      }
+      const sOk = stepGraph(sHigh, makeEnv({ RST: 0, S1: 0 }, 2));
+      if (sOk === sHigh || sOk === s0) {
+        return { ok: false, title: "Descida de S1 (1→0) não completou pulso", details: "Quando S1 volta para 0 em '" + stateMap[sHigh].name + "', a seta deve levar ao estado de pulso confirmado." };
+      }
+      let back = stepGraph(sOk, makeEnv({ RST: 0, S1: 0 }, cfg.cycles - 1));
+      if (back === sOk) back = stepGraph(sOk, makeEnv({ RST: 0, S1: 0 }, cfg.cycles));
+      if (back !== s0) {
+        return { ok: false, title: "Reinício da janela de tempo falhou no diagrama", details: "Ao fim da janela (cont == " + (cfg.cycles - 1) + "), a seta saindo de '" + stateMap[sOk].name + "' deve voltar para '" + stateMap[s0].name + "'." };
       }
     }
 
-    if (diagramErrors.length > 0) {
-      return { ok: false, title: "Diagrama de Estados Incompleto", details: diagramErrors.join("\n") };
-    }
+    return { ok: true };
+  }
 
-    let ast;
+  function runTestbench(code, diagramData, levelInstance) {
+    let ast = null;
+    let verilogParseErr = null;
     try {
       ast = parseVerilog(code);
     } catch (err) {
-      return { ok: false, title: "Erro de Sintaxe Verilog", details: err.message };
+      verilogParseErr = err.message;
+    }
+
+    const diagRes = validateDiagram(diagramData, levelInstance, ast);
+    if (!diagRes.ok) {
+      return diagRes;
+    }
+
+    if (verilogParseErr) {
+      return { ok: false, title: "Erro de Sintaxe Verilog", details: verilogParseErr };
     }
 
     const staticErrs = checkStaticRules(ast, levelInstance);
@@ -1214,6 +1780,8 @@ window.VerilogEngine = (function () {
 
   return {
     parseVerilog,
+    parseConditionExpr,
+    validateDiagram,
     runTestbench
   };
 })();
