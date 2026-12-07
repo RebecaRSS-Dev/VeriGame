@@ -133,30 +133,295 @@
         ]
       });
     },
+    onSelectionChange: function (selInfo) {
+      const btnCond = document.getElementById("btnFsmTransitionCond");
+      const hintEl = document.getElementById("fsmToolHint");
+      if (!btnCond) return;
+      if (selInfo) {
+        btnCond.disabled = false;
+        btnCond.classList.add("arrow-tool-ready");
+        const arrowSym = selInfo.fromState.id === selInfo.toState.id ? "↻" : "→";
+        if (hintEl) {
+          hintEl.textContent = "Seta: " + selInfo.fromState.name + " " + arrowSym + " " + selInfo.toState.name + " • Toque em ⚡ Condição";
+        }
+      } else {
+        btnCond.disabled = true;
+        btnCond.classList.remove("arrow-tool-ready");
+      }
+    },
     onEditTransition: function (tr, allStates, onDone) {
       const sFrom = allStates.find(s => s.id === tr.from);
       const sTo = allStates.find(s => s.id === tr.to);
+      const isSelf = sFrom && sTo && sFrom.id === sTo.id;
+      const fromName = sFrom ? sFrom.name : "?";
+      const toName = sTo ? sTo.name : "?";
+      const toolkit = window.SDLevels && window.SDLevels.getDiagramToolkit
+        ? window.SDLevels.getDiagramToolkit(activeLevelInst)
+        : { exampleCond: "ex: entrada == 1", vars: [], values: [] };
+
       const wrap = document.createElement("div");
-      wrap.innerHTML = `
-        <div><strong>Transição:</strong> <code>${escapeHtml(sFrom ? sFrom.name : "?")}</code> → <code>${escapeHtml(sTo ? sTo.name : "?")}</code></div>
-        <div class="form-row">
-          <label>Condição da Seta (ex.: A == 0, contador == 120000, rst == 1):</label>
-          <input id="edTrCond" class="v-input" value="${escapeHtml(tr.cond || "")}" />
-        </div>
+      wrap.style.display = "flex";
+      wrap.style.flexDirection = "column";
+      wrap.style.gap = "7px";
+
+      // 1. Directional banner proving which arrow & direction this caixinha controls
+      const banner = document.createElement("div");
+      banner.className = "transition-dir-banner bevel-in";
+      banner.innerHTML = `
+        <span class="transition-dir-pill">${escapeHtml(fromName)}</span>
+        <span class="transition-dir-arrow">${isSelf ? "↻" : "━━━▶"}</span>
+        <span class="transition-dir-pill">${escapeHtml(toName)}</span>
+        ${isSelf ? '<span style="font-size:10px;color:#555;">(Auto-laço)</span>' : ""}
       `;
+      wrap.appendChild(banner);
+
+      const desc = document.createElement("div");
+      desc.style.fontSize = "11px";
+      desc.innerHTML = isSelf
+        ? "Defina o que faz permanecer em <strong>" + escapeHtml(fromName) + "</strong> (usado na avaliação do circuito):"
+        : "Defina o causador que muda <strong>" + escapeHtml(fromName) + "</strong> para <strong>" + escapeHtml(toName) + "</strong> nesta direção (avaliado no testbench):";
+      wrap.appendChild(desc);
+
+      // 2. Expression display + live syntax check + undo/clear
+      const exprSec = document.createElement("div");
+      exprSec.className = "form-row";
+      const exprLabel = document.createElement("label");
+      exprLabel.textContent = "Expressão da Caixinha (" + toolkit.exampleCond + "):";
+      const exprBar = document.createElement("div");
+      exprBar.className = "cond-expr-bar";
+
+      const inp = document.createElement("input");
+      inp.id = "edTrCond";
+      inp.className = "v-input";
+      inp.style.flex = "1";
+      inp.setAttribute("autocapitalize", "off");
+      inp.setAttribute("autocorrect", "off");
+      inp.setAttribute("spellcheck", "false");
+      inp.placeholder = toolkit.exampleCond;
+      inp.value = tr.isPlaceholder ? "" : (tr.cond || "");
+
+      const btnBack = document.createElement("button");
+      btnBack.className = "win-btn win-btn-sm";
+      btnBack.title = "Apagar último termo";
+      btnBack.textContent = "⌫";
+
+      const btnClr = document.createElement("button");
+      btnClr.className = "win-btn win-btn-sm danger";
+      btnClr.title = "Limpar condição";
+      btnClr.textContent = "🗑️";
+
+      exprBar.appendChild(inp);
+      exprBar.appendChild(btnBack);
+      exprBar.appendChild(btnClr);
+
+      const syntaxPill = document.createElement("div");
+      syntaxPill.className = "cond-syntax-pill";
+
+      function updateSyntaxStatus() {
+        const val = inp.value.trim();
+        if (!val) {
+          syntaxPill.className = "cond-syntax-pill";
+          syntaxPill.textContent = "Monte abaixo tocando nas variáveis e operadores (ex.: " + toolkit.exampleCond.replace(/^ex:\s*/i, "") + ")";
+          return { ok: false };
+        }
+        const check = window.VerilogEngine.parseConditionExpr(val);
+        if (check.ok) {
+          syntaxPill.className = "cond-syntax-pill ok";
+          syntaxPill.textContent = "✅ Condição válida — pronta para avaliação!";
+        } else {
+          syntaxPill.className = "cond-syntax-pill err";
+          syntaxPill.textContent = "⚠️ " + check.error;
+        }
+        return check;
+      }
+
+      const tokenHistory = [];
+      function appendPiece(piece, needsSpace) {
+        const cur = inp.value;
+        let toAdd = piece;
+        if (needsSpace && cur.length > 0 && !/[\s(!~]$/.test(cur)) {
+          toAdd = " " + piece;
+        }
+        tokenHistory.push(cur);
+        inp.value = cur + toAdd;
+        updateSyntaxStatus();
+      }
+
+      btnBack.addEventListener("click", function () {
+        if (tokenHistory.length > 0) {
+          inp.value = tokenHistory.pop();
+        } else {
+          inp.value = inp.value.trimEnd().replace(/(\S+|\s+)$/, "").trimEnd();
+        }
+        updateSyntaxStatus();
+      });
+
+      btnClr.addEventListener("click", function () {
+        tokenHistory.push(inp.value);
+        inp.value = "";
+        updateSyntaxStatus();
+      });
+
+      inp.addEventListener("input", updateSyntaxStatus);
+
+      exprSec.appendChild(exprLabel);
+      exprSec.appendChild(exprBar);
+      exprSec.appendChild(syntaxPill);
+      wrap.appendChild(exprSec);
+
+      // 3. Pre-created Phase Variables (already created from the enunciado)
+      if (toolkit.vars && toolkit.vars.length > 0) {
+        const varSec = document.createElement("div");
+        varSec.className = "cond-popup-section";
+        varSec.innerHTML = '<div class="cond-popup-section-title">📌 Variáveis da Fase (Enunciado)</div>';
+        const varGrid = document.createElement("div");
+        varGrid.className = "cond-btn-grid";
+        toolkit.vars.forEach(v => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "cond-var-btn" + (v.kind === "aux" ? " aux" : "");
+          b.innerHTML = '<span class="cond-var-name">' + escapeHtml(v.name) + '</span>' +
+            (v.desc ? '<span class="cond-var-desc">' + escapeHtml(v.desc) + '</span>' : "");
+          b.addEventListener("click", () => appendPiece(v.name, true));
+          varGrid.appendChild(b);
+        });
+        varSec.appendChild(varGrid);
+        wrap.appendChild(varSec);
+      }
+
+      // 4. Pre-created Phase Values / Constants
+      if (toolkit.values && toolkit.values.length > 0) {
+        const valSec = document.createElement("div");
+        valSec.className = "cond-popup-section";
+        valSec.innerHTML = '<div class="cond-popup-section-title">🔢 Valores e Limites da Fase</div>';
+        const valGrid = document.createElement("div");
+        valGrid.className = "cond-btn-grid";
+        toolkit.values.forEach(item => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "cond-var-btn val";
+          b.innerHTML = '<span class="cond-var-name">' + escapeHtml(item.val) + '</span>' +
+            (item.desc ? '<span class="cond-var-desc">' + escapeHtml(item.desc) + '</span>' : "");
+          b.addEventListener("click", () => appendPiece(item.val, true));
+          valGrid.appendChild(b);
+        });
+        valSec.appendChild(valGrid);
+        wrap.appendChild(valSec);
+      }
+
+      // 5. Exclusive Logical & Relational Operators (only visible inside this caixinha pop-up!)
+      const opSec = document.createElement("div");
+      opSec.className = "cond-popup-section";
+      opSec.innerHTML = '<div class="cond-popup-section-title">⚙️ Operadores Lógicos e Relacionais (Ferramentas da Caixinha)</div>';
+      const opGrid = document.createElement("div");
+      opGrid.className = "cond-btn-grid";
+      const opList = [
+        { label: "==", insert: "== ", cls: "" },
+        { label: "!=", insert: "!= ", cls: "" },
+        { label: "<", insert: "< ", cls: "" },
+        { label: "<=", insert: "<= ", cls: "" },
+        { label: ">", insert: "> ", cls: "" },
+        { label: ">=", insert: ">= ", cls: "" },
+        { label: "&& (E)", insert: "&& ", cls: "logic" },
+        { label: "|| (OU)", insert: "|| ", cls: "logic" },
+        { label: "! (NÃO)", insert: "!", cls: "logic", noLeadSpace: false },
+        { label: "~ (INV)", insert: "~", cls: "logic", noLeadSpace: false },
+        { label: "&", insert: "& ", cls: "" },
+        { label: "|", insert: "| ", cls: "" },
+        { label: "(", insert: "(", cls: "" },
+        { label: ")", insert: ")", cls: "", noSpace: true },
+        { label: "%", insert: "% ", cls: "" },
+        { label: "Sempre (1)", insert: "1", cls: "logic", replaceAll: true }
+      ];
+      opList.forEach(op => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "cond-op-btn " + (op.cls || "");
+        b.textContent = op.label;
+        b.addEventListener("click", function () {
+          if (op.replaceAll) {
+            tokenHistory.push(inp.value);
+            inp.value = "1";
+            updateSyntaxStatus();
+          } else {
+            appendPiece(op.insert, !op.noSpace);
+          }
+        });
+        opGrid.appendChild(b);
+      });
+      opSec.appendChild(opGrid);
+      wrap.appendChild(opSec);
+
+      // 6. Rotation & Position organization tools for this caixinha
+      const orgSec = document.createElement("div");
+      orgSec.className = "cond-popup-section";
+      orgSec.innerHTML = '<div class="cond-popup-section-title">📐 Organizar Caixinha na Folha (Rotação e Posição)</div>';
+      const rotBar = document.createElement("div");
+      rotBar.className = "cond-rot-bar";
+
+      const angleLbl = document.createElement("span");
+      angleLbl.style.cssText = "font-family:'Courier New',monospace;font-weight:bold;font-size:11px;";
+      function refreshAngle() {
+        angleLbl.textContent = "Ângulo: " + (tr.rotation || 0) + "°";
+      }
+      refreshAngle();
+
+      function makeRotBtn(txt, fn) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "win-btn win-btn-sm";
+        b.textContent = txt;
+        b.addEventListener("click", function () {
+          fn();
+          refreshAngle();
+          fsmCtrl.render();
+        });
+        return b;
+      }
+
+      const rotBtns = document.createElement("div");
+      rotBtns.style.cssText = "display:flex;gap:3px;flex-wrap:wrap;";
+      rotBtns.appendChild(makeRotBtn("⟲ -15°", () => { tr.rotation = ((tr.rotation || 0) - 15); if (tr.rotation < -180) tr.rotation += 360; }));
+      rotBtns.appendChild(makeRotBtn("0°", () => { tr.rotation = 0; }));
+      rotBtns.appendChild(makeRotBtn("⟳ +15°", () => { tr.rotation = ((tr.rotation || 0) + 15); if (tr.rotation > 180) tr.rotation -= 360; }));
+      rotBtns.appendChild(makeRotBtn("90°", () => { tr.rotation = 90; }));
+      rotBtns.appendChild(makeRotBtn("⌖ Centralizar", () => { tr.boxOffsetX = 0; tr.boxOffsetY = 0; tr.rotation = 0; }));
+
+      rotBar.appendChild(angleLbl);
+      rotBar.appendChild(rotBtns);
+      orgSec.appendChild(rotBar);
+      wrap.appendChild(orgSec);
+
+      updateSyntaxStatus();
+
       openModal({
-        icon: "➡️",
-        title: "Editar Condição da Transição",
+        icon: "⚡",
+        title: "Caixinha da Seta (" + fromName + " → " + toName + ")",
         body: wrap,
         buttons: [
           { label: "Cancelar", onClick: closeModal },
           {
-            label: "Salvar",
+            label: "Salvar na Seta",
             cls: "primary",
             onClick: function () {
-              tr.cond = (document.getElementById("edTrCond").value || "1").trim();
+              const finalVal = inp.value.trim();
+              if (!finalVal) {
+                syntaxPill.className = "cond-syntax-pill err";
+                syntaxPill.textContent = "⚠️ Defina uma condição antes de salvar!";
+                return;
+              }
+              const check = window.VerilogEngine.parseConditionExpr(finalVal);
+              if (!check.ok) {
+                syntaxPill.className = "cond-syntax-pill err";
+                syntaxPill.textContent = "⚠️ Corrija antes de salvar: " + check.error;
+                return;
+              }
+              tr.cond = finalVal;
+              tr.isPlaceholder = false;
               closeModal();
               onDone();
+              document.getElementById("fsmStatus").textContent =
+                "Caixinha definida em " + fromName + " → " + toName + ": " + tr.cond;
             }
           }
         ]
@@ -271,7 +536,7 @@
       title: "Como Jogar — SD Paint 98",
       body: `
         <p><strong>1. Fases de Máquinas de Estados (FSM):</strong></p>
-        <p>• Na <strong>Aba 1 (Diagrama)</strong>, use ⭕ Estado e ➡️ Seta para desenhar sua máquina na folha branca. Marque o estado inicial com 🚩.</p>
+        <p>• Na <strong>Aba 1 (Diagrama)</strong>, use ⭕ Estado e ➡️ Seta. Ao ligar uma seta, surge uma <strong>caixinha</strong> no meio dela com frase de exemplo. Você pode <strong>arrastar</strong> ou <strong>rotacionar</strong> (⟲/⟳) a caixinha para organizar e tocar em <strong>⚡ Condição da Seta</strong> (ou tocar novamente na caixinha) para abrir o pop-up com todas as <strong>variáveis da fase</strong> e <strong>operadores lógicos</strong>. As caixinhas são avaliadas no testbench!</p>
         <p>• Na <strong>Aba 2 (Verilog em Blocos)</strong>, clique em <strong>🔄 Puxar do Diagrama</strong> para trazer automaticamente seus nomes de estados para <code>localparam</code> e monte os blocos <code>always</code>. Você pode digitar livremente qualquer nome ou expressão!</p>
         <p>• Clique em <strong>▶ Validar</strong> para rodar o testbench real com detecção de ciclos, saídas proibidas e verificação de <code>&lt;=</code> em bloco sequencial.</p>
         <p><strong>2. Bancada Flip-Flop JK:</strong></p>
@@ -434,7 +699,8 @@
         const bodyLines = outs.length > 0
           ? outs.map(t => {
               const target = dStates.find(x => x.id === t.to);
-              return "            if (" + (t.cond || "1") + ") estado_atual <= " + (target ? target.name : s.name) + ";";
+              const cTxt = (!t.isPlaceholder && t.cond && t.cond.trim()) ? t.cond.trim() : "/* defina caixinha */ 0";
+              return "            if (" + cTxt + ") estado_atual <= " + (target ? target.name : s.name) + ";";
             }).join("\n")
           : "            // transições de " + s.name;
         return "        " + s.name + ": begin\n" + bodyLines + "\n        end";
@@ -764,6 +1030,9 @@
     btn.addEventListener("click", () => fsmCtrl.setTool(btn.getAttribute("data-fsm-tool")));
   });
 
+  document.getElementById("btnFsmTransitionCond").addEventListener("click", function () {
+    fsmCtrl.editSelectedTransition();
+  });
   document.getElementById("btnFsmClearDiagram").addEventListener("click", () => fsmCtrl.clearDiagram());
   document.getElementById("fsmZoomIn").addEventListener("click", () => fsmCtrl.zoomIn());
   document.getElementById("fsmZoomOut").addEventListener("click", () => fsmCtrl.zoomOut());
