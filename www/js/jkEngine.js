@@ -552,6 +552,7 @@ window.JKEngine = (function () {
     const onStatus = opts.onStatus || function () {};
     const onProbeUpdate = opts.onProbeUpdate || function () {};
     const onHistoryChange = opts.onHistoryChange || function () {};
+    const onChange = opts.onChange || function () {};
 
     const MAX_HISTORY = 50;
     let levelInstance = null;
@@ -604,6 +605,7 @@ window.JKEngine = (function () {
       rebuildSim(true);
       render();
       notifyHistory();
+      onChange();
     }
 
     function undo() {
@@ -786,6 +788,7 @@ window.JKEngine = (function () {
             wires.splice(idx, 1);
             rebuildSim(true);
             render();
+            onChange();
             onStatus("Fio removido.");
           }
         });
@@ -826,6 +829,7 @@ window.JKEngine = (function () {
             wires = wires.filter(w => !w.from.startsWith(ent.id + ":") && !w.to.startsWith(ent.id + ":"));
             rebuildSim(true);
             render();
+            onChange();
             onStatus("Peça removida.");
             return;
           }
@@ -868,6 +872,7 @@ window.JKEngine = (function () {
           pushHistory(beforeSnap);
           rebuildSim(true);
           render();
+          onChange();
           onStatus("Fios do pino " + niceName + " apagados.");
         }
         return;
@@ -903,6 +908,7 @@ window.JKEngine = (function () {
       wireStart = null;
       rebuildSim(true);
       render();
+      onChange();
       onStatus("Fio ligado: " + fromKey + " → " + toKey);
     }
 
@@ -929,7 +935,10 @@ window.JKEngine = (function () {
       function onUp() {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        if (moved) pushHistory(beforeSnap);
+        if (moved) {
+          pushHistory(beforeSnap);
+          onChange();
+        }
       }
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -950,6 +959,7 @@ window.JKEngine = (function () {
         comps.push({ id, type: compType, x: Math.max(10, x), y: Math.max(10, y), label });
         rebuildSim(true);
         render();
+        onChange();
         onStatus(label + " adicionado! Arraste ou use 🔌 Fio para conectar.");
         return;
       }
@@ -973,19 +983,37 @@ window.JKEngine = (function () {
       });
     }
 
-    function loadLevel(lvl) {
+    function computeNextId() {
+      let maxN = 0;
+      comps.forEach(c => {
+        const m = /(\d+)$/.exec(c.id || "");
+        if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+      });
+      return Math.max(maxN + 1, comps.length + 1);
+    }
+
+    function loadLevel(lvl, savedCircuit) {
       levelInstance = lvl;
-      comps = [];
-      wires = [];
+      if (savedCircuit && Array.isArray(savedCircuit.comps)) {
+        comps = JSON.parse(JSON.stringify(savedCircuit.comps));
+        wires = JSON.parse(JSON.stringify(savedCircuit.wires || []));
+      } else {
+        comps = [];
+        wires = [];
+      }
       wireStart = null;
       selectedCompId = null;
-      nextId = 1;
+      nextId = computeNextId();
       clearHistory();
       setTool("select");
       rebuildSim(false);
       fitView();
       render();
-      onStatus("Prancheta limpa! Adicione FFs JK e portas pela barra esquerda.");
+      onStatus(
+        comps.length > 0
+          ? "Progresso salvo restaurado (" + comps.length + " peças, " + wires.length + " fios)."
+          : "Prancheta limpa! Adicione FFs JK e portas pela barra esquerda."
+      );
     }
 
     function loadSolution() {
@@ -998,6 +1026,7 @@ window.JKEngine = (function () {
       rebuildSim(false);
       fitView();
       render();
+      onChange();
       onStatus("Solução de referência carregada na prancheta! Teste com ⚡ Pulso CLK.");
     }
 
@@ -1009,6 +1038,7 @@ window.JKEngine = (function () {
       wireStart = null;
       rebuildSim(false);
       render();
+      onChange();
       onStatus("Prancheta limpa.");
     }
 
@@ -1057,6 +1087,7 @@ window.JKEngine = (function () {
       zoomIn: function () { zoom = Math.min(1.6, zoom + 0.15); applyTransform(); },
       zoomOut: function () { zoom = Math.max(0.4, zoom - 0.15); applyTransform(); },
       zoomReset: fitView,
+      getData: function () { return { comps: comps, wires: wires }; },
       validate: function () { return validateCircuit(comps, wires, levelInstance); }
     };
   }

@@ -159,6 +159,7 @@ window.FSMEngine = (function () {
               pushHistory();
               st.color = col;
               render();
+              onChange();
             }
           }
         });
@@ -269,7 +270,10 @@ window.FSMEngine = (function () {
       function onUp() {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        if (moved) pushHistory(beforeSnap);
+        if (moved) {
+          pushHistory(beforeSnap);
+          onChange();
+        }
       }
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", onUp);
@@ -306,6 +310,7 @@ window.FSMEngine = (function () {
         window.removeEventListener("pointerup", onUp);
         if (moved) {
           pushHistory(beforeSnap);
+          onChange();
           onStatus("Caixinha reposicionada (ligada à seta).");
         } else {
           if (wasSelected) {
@@ -469,6 +474,7 @@ window.FSMEngine = (function () {
             pushHistory();
             tr.rotation = normalizeAngle((tr.rotation || 0) - 15);
             render();
+            onChange();
             onStatus("Caixinha rotacionada para " + tr.rotation + "°.");
           });
 
@@ -482,6 +488,7 @@ window.FSMEngine = (function () {
             pushHistory();
             tr.rotation = normalizeAngle((tr.rotation || 0) + 15);
             render();
+            onChange();
             onStatus("Caixinha rotacionada para " + tr.rotation + "°.");
           });
 
@@ -497,6 +504,7 @@ window.FSMEngine = (function () {
             tr.boxOffsetY = 0;
             tr.rotation = 0;
             render();
+            onChange();
             onStatus("Caixinha centralizada na seta (0°).");
           });
 
@@ -667,23 +675,40 @@ window.FSMEngine = (function () {
       return true;
     }
 
-    function loadLevel(lvl) {
+    function computeNextId() {
+      let maxN = 0;
+      states.forEach(s => {
+        const m = /(\d+)$/.exec(s.id || "");
+        if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+      });
+      transitions.forEach(t => {
+        const m = /(\d+)$/.exec(t.id || "");
+        if (m) maxN = Math.max(maxN, parseInt(m[1], 10));
+      });
+      return Math.max(maxN + 1, states.length + transitions.length + 1);
+    }
+
+    function loadLevel(lvl, savedDiagram) {
       currentLevel = lvl;
-      states = [];
-      transitions = [];
+      if (savedDiagram && Array.isArray(savedDiagram.states)) {
+        states = JSON.parse(JSON.stringify(savedDiagram.states));
+        transitions = JSON.parse(JSON.stringify(savedDiagram.transitions || []));
+      } else {
+        states = [];
+        transitions = [];
+      }
       selectedStateId = null;
       selectedTransitionId = null;
       arrowSourceId = null;
-      nextId = 1;
+      nextId = computeNextId();
       clearHistory();
-      setTool("state");
+      setTool(states.length > 0 ? "select" : "state");
       fitView();
       render();
       notifySelection();
-      onChange();
     }
 
-    function loadSolution() {
+    function loadSolution(silent) {
       if (!currentLevel || !currentLevel.solutionDiagram) return;
       pushHistory();
       states = JSON.parse(JSON.stringify(currentLevel.solutionDiagram.states));
@@ -699,12 +724,12 @@ window.FSMEngine = (function () {
       }));
       selectedStateId = null;
       selectedTransitionId = null;
-      nextId = states.length + transitions.length + 10;
+      nextId = computeNextId() + 5;
       setTool("select");
       fitView();
       render();
       notifySelection();
-      onChange();
+      if (!silent) onChange();
     }
 
     function clearDiagram() {

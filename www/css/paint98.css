@@ -385,6 +385,7 @@ html, body {
 .badge-fsm { background: #d0e8ff; color: #000080; border-color: #000080; }
 .badge-jk { background: #ffe8c0; color: #804000; border-color: #804000; }
 .badge-done { background: #c0f0c0; color: #005000; border-color: #006000; }
+.badge-wip { background: #fff0b0; color: #7a4a00; border-color: #a07000; }
 
 /* Prompt / Enunciado Strip */
 .enunciado-bar {

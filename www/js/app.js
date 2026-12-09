@@ -64,11 +64,18 @@
     }
   }
   const STORAGE_KEY = "veriGame_completed_v1";
+  const DRAFTS_STORAGE_KEY = "veriGame_drafts_v1";
   let completedSet = new Set();
+  let draftsMap = {};
   try {
     const rawSaved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("sdPaint98_completed_v1") || "[]";
     const saved = JSON.parse(rawSaved);
     if (Array.isArray(saved)) completedSet = new Set(saved);
+  } catch (e) {}
+  try {
+    const rawDrafts = localStorage.getItem(DRAFTS_STORAGE_KEY) || "{}";
+    const parsedDrafts = JSON.parse(rawDrafts);
+    if (parsedDrafts && typeof parsedDrafts === "object") draftsMap = parsedDrafts;
   } catch (e) {}
 
   function saveProgress() {
@@ -77,13 +84,91 @@
     } catch (e) {}
   }
 
+  function persistDrafts() {
+    try {
+      localStorage.setItem(DRAFTS_STORAGE_KEY, JSON.stringify(draftsMap));
+    } catch (e) {}
+  }
+
+  function hasNonEmptyDraft(levelId) {
+    const d = draftsMap[levelId];
+    if (!d) return false;
+    if (d.type === "fsm") {
+      const hasStates = d.diagram && Array.isArray(d.diagram.states) && d.diagram.states.length > 0;
+      const hasTrans = d.diagram && Array.isArray(d.diagram.transitions) && d.diagram.transitions.length > 0;
+      return !!(hasStates || hasTrans || d.codeManuallyEdited);
+    }
+    if (d.type === "jk") {
+      const hasComps = d.circuit && Array.isArray(d.circuit.comps) && d.circuit.comps.length > 0;
+      const hasWires = d.circuit && Array.isArray(d.circuit.wires) && d.circuit.wires.length > 0;
+      return !!(hasComps || hasWires);
+    }
+    return false;
+  }
+
   let dynamicMode = false;
   let activeLevelDef = null;
   let activeLevelInst = null;
   let verilogBlocks = [];
   let codeManuallyEdited = false;
+  let isLoadingLevel = false;
+  let lastDiagramStateMap = {};
   let lastFocusedInput = null;
   let blockUid = 1;
+
+  function snapshotStateMap(statesArr) {
+    const map = {};
+    (statesArr || []).forEach(s => {
+      if (s && s.id) map[s.id] = s.name;
+    });
+    return map;
+  }
+
+  function saveCurrentLevelDraft() {
+    if (isLoadingLevel || !activeLevelDef || !activeLevelInst) return;
+    const id = activeLevelDef.id;
+    if (activeLevelDef.type === "fsm") {
+      const diag = fsmCtrl.getData();
+      const ed = document.getElementById("verilogCodeEditor");
+      const codeStr = ed ? ed.value : compileBlocksToVerilog();
+      const hasBlocksEdited = verilogBlocks.some(b => !!b.userEdited);
+      const hasWork =
+        (diag.states && diag.states.length > 0) ||
+        (diag.transitions && diag.transitions.length > 0) ||
+        codeManuallyEdited ||
+        hasBlocksEdited;
+      if (hasWork) {
+        draftsMap[id] = {
+          type: "fsm",
+          params: JSON.parse(JSON.stringify(activeLevelInst.params || {})),
+          diagram: JSON.parse(JSON.stringify(diag)),
+          verilogBlocks: JSON.parse(JSON.stringify(verilogBlocks)),
+          code: codeStr,
+          codeManuallyEdited: codeManuallyEdited,
+          updatedAt: Date.now()
+        };
+      } else {
+        delete draftsMap[id];
+      }
+      persistDrafts();
+    } else if (activeLevelDef.type === "jk") {
+      const circ = jkCtrl.getData();
+      const hasWork =
+        (circ.comps && circ.comps.length > 0) ||
+        (circ.wires && circ.wires.length > 0);
+      if (hasWork) {
+        draftsMap[id] = {
+          type: "jk",
+          params: JSON.parse(JSON.stringify(activeLevelInst.params || {})),
+          circuit: JSON.parse(JSON.stringify(circ)),
+          updatedAt: Date.now()
+        };
+      } else {
+        delete draftsMap[id];
+      }
+      persistDrafts();
+    }
+  }
 
   document.addEventListener("focusin", function (ev) {
     if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) {
@@ -153,6 +238,10 @@
     paletteEl: document.getElementById("fsmPalette"),
     onChange: function () {
       renderSyncRibbon();
+      if (!isLoadingLevel) {
+        syncDiagramToBlocks({ force: false, silent: true });
+        saveCurrentLevelDraft();
+      }
     },
     onStatus: function (msg) {
       document.getElementById("fsmStatus").textContent = msg;
@@ -514,6 +603,9 @@
     onProbeUpdate: function (text) {
       document.getElementById("jkProbeReadout").textContent = text;
     },
+    onChange: function () {
+      if (!isLoadingLevel) saveCurrentLevelDraft();
+    },
     onHistoryChange: function (canUndo, canRedo) {
       const u = document.getElementById("btnJkUndo");
       const r = document.getElementById("btnJkRedo");
@@ -527,31 +619,43 @@
   const screenFsm = document.getElementById("screenFsm");
   const screenJk = document.getElementById("screenJk");
 
-  let navStack = [{ screen: "menu", menuTab: "fsm" }];
+  const MAX_BACK_SEQUENCE = 3;
+  let navStack = [{ screen: "menu" }];
   let currentMenuTab = "fsm";
   let currentFsmStep = "diagram";
   let isRestoringNav = false;
-  let lastBackExitTs = 0;
+
+  function isNativeCapacitor() {
+    return !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform());
+  }
 
   function pushNavEntry(entry) {
     if (isRestoringNav) return;
+    if (!entry || entry.screen === "menu") return;
     const top = navStack[navStack.length - 1];
     if (
       top &&
       top.screen === entry.screen &&
-      top.step === entry.step &&
-      top.menuTab === entry.menuTab
+      top.step === entry.step
     ) {
       return;
     }
+    if (navStack.length === 0 || navStack[0].screen !== "menu") {
+      navStack.unshift({ screen: "menu" });
+    }
     navStack.push(entry);
-    if (navStack.length > 30) navStack.shift();
-    try {
-      window.history.pushState({ sdNavDepth: navStack.length }, "");
-    } catch (e) {}
+    // Keep only Menu (index 0) + the last 3 screen/tab interactions
+    while (navStack.length > MAX_BACK_SEQUENCE + 1) {
+      navStack.splice(1, 1);
+    }
+    if (!isNativeCapacitor()) {
+      try {
+        window.history.pushState({ sdNavDepth: navStack.length }, "");
+      } catch (e) {}
+    }
   }
 
-  function applyMenuTab(target, recordHistory) {
+  function applyMenuTab(target) {
     currentMenuTab = target;
     document.querySelectorAll("#menuTabs .win-tab").forEach(t => {
       t.classList.toggle("active", t.getAttribute("data-tab") === target);
@@ -562,18 +666,18 @@
     if (tFsm) tFsm.classList.toggle("hidden", target !== "fsm");
     if (tJk) tJk.classList.toggle("hidden", target !== "jk");
     if (tCheat) tCheat.classList.toggle("hidden", target !== "cheat");
-    if (recordHistory) pushNavEntry({ screen: "menu", menuTab: target });
   }
 
   function showScreen(name, skipHistory) {
+    if (name === "menu") {
+      saveCurrentLevelDraft();
+    }
     screenMenu.classList.toggle("hidden", name !== "menu");
     screenFsm.classList.toggle("hidden", name !== "fsm");
     screenJk.classList.toggle("hidden", name !== "jk");
     if (name === "menu") {
       renderMenu();
-      if (!skipHistory) {
-        navStack = [{ screen: "menu", menuTab: currentMenuTab }];
-      }
+      navStack = [{ screen: "menu" }];
     } else if (!skipHistory) {
       if (name === "fsm") {
         pushNavEntry({ screen: "fsm", step: currentFsmStep });
@@ -583,19 +687,55 @@
     }
   }
 
+  function exitApplication() {
+    saveCurrentLevelDraft();
+    closeModal();
+    const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+    if (capApp && typeof capApp.exitApp === "function") {
+      capApp.exitApp();
+      return;
+    }
+    if (navigator.app && typeof navigator.app.exitApp === "function") {
+      navigator.app.exitApp();
+      return;
+    }
+    try { window.close(); } catch (e) {}
+  }
+
+  function showExitConfirmModal() {
+    openModal({
+      icon: "🚪",
+      title: "Sair do VeriGame",
+      body:
+        "<p><strong>Deseja sair do aplicativo?</strong></p>" +
+        '<p style="margin:4px 0 0 0;font-size:12.5px;color:#404040;">Seu progresso e o último diagrama feito já estão salvos automaticamente.</p>',
+      buttons: [
+        { label: "Continuar", cls: "primary", onClick: closeModal },
+        { label: "Sair", cls: "danger", onClick: exitApplication }
+      ]
+    });
+  }
+
   function handleBackNavigation() {
     if (modalBackdrop && !modalBackdrop.classList.contains("hidden")) {
       closeModal();
       return true;
     }
 
+    const onMenu = screenMenu && !screenMenu.classList.contains("hidden");
+    if (onMenu) {
+      showExitConfirmModal();
+      return true;
+    }
+
+    saveCurrentLevelDraft();
+
     if (navStack.length > 1) {
       navStack.pop();
       const prev = navStack[navStack.length - 1];
       isRestoringNav = true;
       try {
-        if (prev.screen === "menu") {
-          applyMenuTab(prev.menuTab || "fsm", false);
+        if (!prev || prev.screen === "menu") {
           showScreen("menu", true);
         } else if (prev.screen === "fsm") {
           showScreen("fsm", true);
@@ -609,37 +749,11 @@
       return true;
     }
 
-    const onNonMenu =
-      (screenFsm && !screenFsm.classList.contains("hidden")) ||
-      (screenJk && !screenJk.classList.contains("hidden"));
-    if (onNonMenu) {
-      isRestoringNav = true;
-      try {
-        showScreen("menu", true);
-      } finally {
-        isRestoringNav = false;
-      }
-      return true;
-    }
-
-    const capApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-    const now = Date.now();
-    if (now - lastBackExitTs < 2000) {
-      if (capApp && typeof capApp.exitApp === "function") {
-        capApp.exitApp();
-      }
-      return false;
-    }
-    lastBackExitTs = now;
-    const statusEl = screenMenu ? screenMenu.querySelector(".status-text") : null;
-    if (statusEl) {
-      const oldTxt = statusEl.textContent;
-      statusEl.textContent = "Toque em Voltar novamente para sair do app";
-      setTimeout(function () {
-        if (statusEl.textContent === "Toque em Voltar novamente para sair do app") {
-          statusEl.textContent = oldTxt;
-        }
-      }, 2000);
+    isRestoringNav = true;
+    try {
+      showScreen("menu", true);
+    } finally {
+      isRestoringNav = false;
     }
     return true;
   }
@@ -648,7 +762,7 @@
     let lastBackTs = 0;
     function safeHandleBack() {
       const now = Date.now();
-      if (now - lastBackTs < 120) return;
+      if (now - lastBackTs < 150) return;
       lastBackTs = now;
       handleBackNavigation();
     }
@@ -667,9 +781,11 @@
       safeHandleBack();
     });
 
-    window.addEventListener("popstate", function () {
-      safeHandleBack();
-    });
+    if (!isNativeCapacitor()) {
+      window.addEventListener("popstate", function () {
+        safeHandleBack();
+      });
+    }
   }
 
   function renderMenu() {
@@ -701,15 +817,20 @@
 
   function makeLevelCard(lvl) {
     const isDone = completedSet.has(lvl.id);
+    const hasDraft = !isDone && hasNonEmptyDraft(lvl.id);
+    const icon = isDone ? "✅" : (hasDraft ? "📝" : "⬜");
+    const statusBadge = isDone
+      ? '<span class="badge badge-done">Concluída</span>'
+      : (hasDraft ? '<span class="badge badge-wip">Em andamento</span>' : "");
     const card = document.createElement("div");
     card.className = "level-card bevel-out";
     card.innerHTML = `
       <div class="level-card-info">
-        <div class="level-card-title">${isDone ? "✅" : "⬜"} ${escapeHtml(lvl.title)}</div>
+        <div class="level-card-title">${icon} ${escapeHtml(lvl.title)}</div>
         <div class="level-card-sub">
           <span class="badge ${lvl.type === "fsm" ? "badge-fsm" : "badge-jk"}">${escapeHtml(lvl.origin)}</span>
           <span class="badge">${escapeHtml(lvl.difficulty)}</span>
-          ${isDone ? '<span class="badge badge-done">Concluída</span>' : ""}
+          ${statusBadge}
         </div>
       </div>
       <span class="level-card-arrow" aria-hidden="true">›</span>
@@ -722,7 +843,7 @@
 
   document.querySelectorAll("#menuTabs .win-tab").forEach(tab => {
     tab.addEventListener("click", function () {
-      applyMenuTab(tab.getAttribute("data-tab"), true);
+      applyMenuTab(tab.getAttribute("data-tab"));
     });
   });
 
@@ -734,15 +855,17 @@
     openModal({
       icon: "⚠️",
       title: "Resetar Progresso",
-      body: "<p>Deseja apagar o histórico de fases concluídas?</p>",
+      body: "<p>Deseja apagar o histórico de fases concluídas e os diagramas salvos em andamento?</p>",
       buttons: [
         { label: "Cancelar", onClick: closeModal },
         {
-          label: "Resetar",
+          label: "Resetar Tudo",
           cls: "danger",
           onClick: function () {
             completedSet.clear();
+            draftsMap = {};
             saveProgress();
+            persistDrafts();
             closeModal();
             renderMenu();
           }
@@ -773,10 +896,20 @@
 
   // ==================== LEVEL LOADING ====================
   function openLevel(lvlDef, forceReroll) {
+    saveCurrentLevelDraft();
     activeLevelDef = lvlDef;
-    const params = (dynamicMode || forceReroll) && lvlDef.randomize
-      ? lvlDef.randomize()
-      : Object.assign({}, lvlDef.defaultParams);
+
+    if (forceReroll) {
+      delete draftsMap[lvlDef.id];
+      persistDrafts();
+    }
+
+    const savedDraft = !forceReroll ? draftsMap[lvlDef.id] : null;
+    const params = savedDraft && savedDraft.params
+      ? JSON.parse(JSON.stringify(savedDraft.params))
+      : ((dynamicMode || forceReroll) && lvlDef.randomize
+          ? lvlDef.randomize()
+          : Object.assign({}, lvlDef.defaultParams));
     activeLevelInst = lvlDef.build(params);
 
     if (lvlDef.type === "fsm") {
@@ -787,10 +920,39 @@
       document.getElementById("fsmEnunciadoBar").classList.remove("collapsed");
       document.getElementById("btnFsmTogglePrompt").textContent = "Recolher";
 
-      fsmCtrl.loadLevel(activeLevelInst);
-      initStarterVerilogBlocks(activeLevelInst);
+      isLoadingLevel = true;
+      try {
+        fsmCtrl.loadLevel(activeLevelInst, savedDraft ? savedDraft.diagram : null);
+        lastDiagramStateMap = snapshotStateMap(fsmCtrl.getData().states);
+
+        if (savedDraft && Array.isArray(savedDraft.verilogBlocks) && savedDraft.verilogBlocks.length > 0) {
+          verilogBlocks = JSON.parse(JSON.stringify(savedDraft.verilogBlocks));
+          codeManuallyEdited = !!savedDraft.codeManuallyEdited;
+          renderVerilogBlocks();
+          if (codeManuallyEdited && typeof savedDraft.code === "string") {
+            document.getElementById("verilogCodeEditor").value = savedDraft.code;
+          } else {
+            syncDiagramToBlocks({ force: false, silent: true });
+          }
+        } else {
+          initStarterVerilogBlocks(activeLevelInst);
+          syncDiagramToBlocks({ force: false, silent: true });
+        }
+      } finally {
+        isLoadingLevel = false;
+      }
+
       switchFsmStep("diagram", true);
+      navStack = [{ screen: "menu" }];
       showScreen("fsm");
+
+      const restoredCount = fsmCtrl.getData().states.length;
+      if (savedDraft && restoredCount > 0) {
+        document.getElementById("fsmStatus").textContent =
+          "Progresso salvo restaurado (" + restoredCount + " estados no diagrama).";
+      } else {
+        document.getElementById("fsmStatus").textContent = "Monte o Diagrama e os Blocos Verilog";
+      }
     } else {
       document.getElementById("jkTitle").textContent = lvlDef.title;
       document.getElementById("jkOriginTag").textContent = lvlDef.origin + (dynamicMode ? " • 🎲 Modo Dinâmico" : "");
@@ -808,8 +970,16 @@
         togBtn.classList.add("hidden");
       }
 
+      navStack = [{ screen: "menu" }];
       showScreen("jk");
-      setTimeout(function () { jkCtrl.loadLevel(activeLevelInst); }, 20);
+      isLoadingLevel = true;
+      setTimeout(function () {
+        try {
+          jkCtrl.loadLevel(activeLevelInst, savedDraft ? savedDraft.circuit : null);
+        } finally {
+          isLoadingLevel = false;
+        }
+      }, 20);
     }
   }
 
@@ -824,32 +994,174 @@
     }
   }
 
-  // ==================== VERILOG BLOCK BUILDER ====================
+  // ==================== VERILOG BLOCK BUILDER & LIVE DIAGRAM SYNC ====================
+  function formatStateOutputsVerilog(rawOut, inst) {
+    const fallback = inst.outputs.map(o => o.name + " = 0;").join(" ");
+    if (!rawOut || !rawOut.trim()) return fallback;
+    const cleaned = rawOut.trim();
+    // Split by comma or semicolon, or separate adjacent "VAR = EXPR" tokens
+    const parts = cleaned
+      .replace(/;/g, ",")
+      .split(",")
+      .map(p => p.trim())
+      .filter(Boolean);
+    const statements = [];
+    parts.forEach(part => {
+      // Handle space-separated assignments like "S=0 LD=1 LE=1"
+      const multi = part.match(/[A-Za-z_]\w*\s*(?:<=|=)\s*[^\s,;]+/g);
+      if (multi && multi.length > 1) {
+        multi.forEach(m => statements.push(m.replace(/<=/g, "=") + ";"));
+      } else {
+        let st = part.replace(/<=/g, "=");
+        if (!st.endsWith(";")) st += ";";
+        statements.push(st);
+      }
+    });
+    return statements.length > 0 ? statements.join(" ") : fallback;
+  }
+
+  function buildSeqBodyFromDiagram(ordered, transitions, inst) {
+    const rstExpr = inst.reset
+      ? (inst.resetActive === 0 ? "~" + inst.reset : inst.reset)
+      : null;
+
+    if (ordered.length === 0) {
+      return rstExpr
+        ? "if (" + rstExpr + ") begin\n    estado_atual <= 0;\n    contador <= 0;\nend else begin\n    // Adicione estados na Aba 1 (Diagrama)\nend"
+        : "// Adicione estados na Aba 1 (Diagrama)";
+    }
+
+    const initName = ordered[0].name;
+    const caseLines = ordered.map(s => {
+      const outs = transitions.filter(t => t.from === s.id);
+      const nonSelf = outs.filter(t => t.to !== s.id);
+      const chosen = nonSelf.length > 0 ? nonSelf : outs;
+      let bodyLines;
+      if (chosen.length > 0) {
+        bodyLines = chosen.map((t, idx) => {
+          const target = ordered.find(x => x.id === t.to);
+          const cTxt = (!t.isPlaceholder && t.cond && t.cond.trim()) ? t.cond.trim() : "/* defina caixinha */ 0";
+          const kw = idx === 0 ? "if" : "else if";
+          return "            " + kw + " (" + cTxt + ") estado_atual <= " + (target ? target.name : s.name) + ";";
+        }).join("\n");
+      } else {
+        bodyLines = "            // transições de " + s.name;
+      }
+      return "        " + s.name + ": begin\n" + bodyLines + "\n        end";
+    }).join("\n");
+
+    return rstExpr
+      ? "if (" + rstExpr + ") begin\n    estado_atual <= " + initName + ";\n    contador <= 0;\nend else begin\n    case (estado_atual)\n" + caseLines + "\n        default: estado_atual <= " + initName + ";\n    endcase\nend"
+      : "case (estado_atual)\n" + caseLines + "\n    default: estado_atual <= " + initName + ";\nendcase";
+  }
+
+  function buildCombBodyFromDiagram(ordered, inst) {
+    const defOut = inst.outputs.map(o => o.name + " = 0;").join(" ");
+    if (ordered.length === 0) {
+      return "case (estado_atual)\n    default: begin\n        " + defOut + "\n    end\nendcase";
+    }
+    const combLines = ordered.map(s => {
+      const outExpr = formatStateOutputsVerilog(s.outputs, inst);
+      return "    " + s.name + ": begin\n        " + outExpr + "\n    end";
+    }).join("\n");
+    return "case (estado_atual)\n" + combLines + "\n    default: begin\n        " + defOut + "\n    end\nendcase";
+  }
+
+  function escapeRegex(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function removeCaseBranch(codeText, stateName) {
+    if (!codeText || !stateName) return codeText;
+    let out = codeText;
+    const esc = escapeRegex(stateName);
+    // Remove multi-line `STATE: begin ... end` (balanced begin/end)
+    const blockStartRe = new RegExp("(^|\\n)[ \\t]*" + esc + "[ \\t]*:[ \\t]*begin\\b", "g");
+    let safety = 0;
+    while (safety++ < 10) {
+      blockStartRe.lastIndex = 0;
+      const m = blockStartRe.exec(out);
+      if (!m) break;
+      const startIdx = m.index + (m[1] ? m[1].length : 0);
+      let scan = m.index + m[0].length;
+      let depth = 1;
+      const tokRe = /\b(begin|end)\b/g;
+      tokRe.lastIndex = scan;
+      let endIdx = -1;
+      let tm;
+      while ((tm = tokRe.exec(out)) !== null) {
+        if (tm[1] === "begin") depth++;
+        else depth--;
+        if (depth === 0) {
+          endIdx = tm.index + tm[0].length;
+          if (out[endIdx] === ";") endIdx++;
+          if (out[endIdx] === "\n") endIdx++;
+          break;
+        }
+      }
+      if (endIdx !== -1) {
+        out = out.slice(0, startIdx) + out.slice(endIdx);
+      } else {
+        break;
+      }
+    }
+    // Remove single-line `STATE: ...;`
+    const singleRe = new RegExp("(^|\\n)[ \\t]*" + esc + "[ \\t]*:[^\\n]*;?[ \\t]*(?=\\n|$)", "g");
+    out = out.replace(singleRe, "$1");
+    return out.replace(/\n{3,}/g, "\n\n");
+  }
+
+  function patchManualTextWithDelta(text, renames, deletedNames) {
+    let out = text || "";
+    renames.forEach(r => {
+      if (r.oldName && r.newName && r.oldName !== r.newName) {
+        const reWord = new RegExp("\\b" + escapeRegex(r.oldName) + "\\b", "g");
+        out = out.replace(reWord, r.newName);
+      }
+    });
+    deletedNames.forEach(delName => {
+      out = removeCaseBranch(out, delName);
+    });
+    return out;
+  }
+
+  function patchManualFullCode(codeStr, ordered, renames, deletedNames) {
+    let out = patchManualTextWithDelta(codeStr, renames, deletedNames);
+    // Also keep localparam declaration synchronized with current states
+    const lpRe = /([ \t]*localparam\s+)[\s\S]*?;/;
+    if (lpRe.test(out)) {
+      if (ordered.length > 0) {
+        const bits = Math.max(1, Math.ceil(Math.log2(Math.max(2, ordered.length))));
+        const itemsStr = ordered.map((s, idx) => s.name + " = " + bits + "'d" + idx).join(",\n               ");
+        out = out.replace(lpRe, "    localparam " + itemsStr + ";");
+      } else {
+        out = out.replace(lpRe, "    // Nenhum estado definido no diagrama");
+      }
+    }
+    return out;
+  }
+
   function initStarterVerilogBlocks(inst) {
     codeManuallyEdited = false;
     const rstSens = inst.reset
       ? (inst.resetActive === 0 ? " or negedge " + inst.reset : " or posedge " + inst.reset)
       : "";
     verilogBlocks = [
-      { id: "vb_" + (blockUid++), kind: "localparam", items: [{ name: "ESTADO_0", val: "0" }, { name: "ESTADO_1", val: "1" }] },
-      { id: "vb_" + (blockUid++), kind: "reg", width: "[2:0]", name: "estado_atual", init: "0" },
-      { id: "vb_" + (blockUid++), kind: "reg", width: "[31:0]", name: "contador", init: "0" },
+      { id: "vb_" + (blockUid++), kind: "localparam", items: [], userEdited: false },
+      { id: "vb_" + (blockUid++), kind: "reg", width: "[2:0]", name: "estado_atual", init: "0", userEdited: false },
+      { id: "vb_" + (blockUid++), kind: "reg", width: "[31:0]", name: "contador", init: "0", userEdited: false },
       {
         id: "vb_" + (blockUid++),
         kind: "always_seq",
         sens: "posedge " + inst.clock + rstSens,
-        body: inst.reset
-          ? "if (" + (inst.resetActive === 0 ? "~" + inst.reset : inst.reset) + ") begin\n    estado_atual <= ESTADO_0;\n    contador <= 0;\nend else begin\n    case (estado_atual)\n        ESTADO_0: begin\n            \n        end\n        default: estado_atual <= ESTADO_0;\n    endcase\nend"
-          : "case (estado_atual)\n    ESTADO_0: begin\n        \n    end\n    default: estado_atual <= ESTADO_0;\nendcase"
+        body: buildSeqBodyFromDiagram([], [], inst),
+        userEdited: false
       },
       {
         id: "vb_" + (blockUid++),
         kind: "always_comb",
-        body: "case (estado_atual)\n    ESTADO_0: begin\n        " +
-          inst.outputs.map(o => o.name + " = 0;").join(" ") +
-          "\n    end\n    default: begin\n        " +
-          inst.outputs.map(o => o.name + " = 0;").join(" ") +
-          "\n    end\nendcase"
+        body: buildCombBodyFromDiagram([], inst),
+        userEdited: false
       }
     ];
     renderVerilogBlocks();
@@ -897,54 +1209,96 @@
     });
   }
 
-  function syncDiagramToBlocks() {
-    const dStates = fsmCtrl.getData().states;
-    if (dStates.length === 0) {
-      document.getElementById("fsmStatus").textContent = "Crie estados na Aba 1 antes de sincronizar!";
-      return;
-    }
+  function syncDiagramToBlocks(opts) {
+    if (!activeLevelInst) return;
+    const options = (opts && typeof opts === "object" && !(opts instanceof Event))
+      ? opts
+      : { force: true, silent: false };
+    const force = !!options.force;
+    const silent = !!options.silent;
+
+    const diagData = fsmCtrl.getData();
+    const dStates = diagData.states || [];
+    const dTransitions = diagData.transitions || [];
+    const ordered = dStates.slice().sort((a, b) => (b.initial ? 1 : 0) - (a.initial ? 1 : 0));
+
+    // Compute exact renames and deletions since last sync
+    const curStateMap = snapshotStateMap(dStates);
+    const curNameSet = new Set(dStates.map(s => s.name));
+    const renames = [];
+    const deletedNames = [];
+    Object.keys(lastDiagramStateMap).forEach(stId => {
+      const oldName = lastDiagramStateMap[stId];
+      if (curStateMap[stId]) {
+        if (curStateMap[stId] !== oldName) {
+          renames.push({ oldName: oldName, newName: curStateMap[stId] });
+        }
+      } else if (oldName && !curNameSet.has(oldName)) {
+        deletedNames.push(oldName);
+      }
+    });
+    lastDiagramStateMap = curStateMap;
+
+    // 1. Always sync localparam with exact current states
     let lp = verilogBlocks.find(b => b.kind === "localparam");
     if (!lp) {
-      lp = { id: "vb_" + (blockUid++), kind: "localparam", items: [] };
+      lp = { id: "vb_" + (blockUid++), kind: "localparam", items: [], userEdited: false };
       verilogBlocks.unshift(lp);
     }
-    const ordered = dStates.slice().sort((a, b) => (b.initial ? 1 : 0) - (a.initial ? 1 : 0));
-    lp.items = ordered.map((s, idx) => ({ name: s.name, val: String(idx) }));
+    const stateBits = Math.max(1, Math.ceil(Math.log2(Math.max(2, ordered.length))));
+    lp.items = ordered.map((s, idx) => ({ name: s.name, val: stateBits + "'d" + idx }));
+    if (force) lp.userEdited = false;
 
-    // Also update empty/template case branches if user wants
-    const initName = ordered[0].name;
+    // 2. Keep estado_atual reg width adequate if not manually changed
+    const stateReg = verilogBlocks.find(b => b.kind === "reg" && b.name === "estado_atual");
+    if (stateReg && (force || !stateReg.userEdited)) {
+      stateReg.width = stateBits > 1 ? "[" + (stateBits - 1) + ":0]" : "";
+      if (force) stateReg.userEdited = false;
+    }
+
+    // 3. Sync always_seq (full rebuild unless user manually customized it, in which case apply rename/delete delta)
     const seqBlk = verilogBlocks.find(b => b.kind === "always_seq");
-    if (seqBlk && seqBlk.body.includes("ESTADO_0")) {
-      const caseLines = ordered.map(s => {
-        const outs = fsmCtrl.getData().transitions.filter(t => t.from === s.id);
-        const bodyLines = outs.length > 0
-          ? outs.map(t => {
-              const target = dStates.find(x => x.id === t.to);
-              const cTxt = (!t.isPlaceholder && t.cond && t.cond.trim()) ? t.cond.trim() : "/* defina caixinha */ 0";
-              return "            if (" + cTxt + ") estado_atual <= " + (target ? target.name : s.name) + ";";
-            }).join("\n")
-          : "            // transições de " + s.name;
-        return "        " + s.name + ": begin\n" + bodyLines + "\n        end";
-      }).join("\n");
-      seqBlk.body = activeLevelInst.reset
-        ? "if (" + (activeLevelInst.resetActive === 0 ? "~" + activeLevelInst.reset : activeLevelInst.reset) + ") begin\n    estado_atual <= " + initName + ";\n    contador <= 0;\nend else begin\n    case (estado_atual)\n" + caseLines + "\n        default: estado_atual <= " + initName + ";\n    endcase\nend"
-        : "case (estado_atual)\n" + caseLines + "\n    default: estado_atual <= " + initName + ";\nendcase";
+    if (seqBlk) {
+      if (force || !seqBlk.userEdited) {
+        seqBlk.body = buildSeqBodyFromDiagram(ordered, dTransitions, activeLevelInst);
+        seqBlk.userEdited = false;
+      } else if (renames.length > 0 || deletedNames.length > 0) {
+        seqBlk.body = patchManualTextWithDelta(seqBlk.body, renames, deletedNames);
+      }
     }
 
+    // 4. Sync always_comb (full rebuild unless user manually customized it, in which case apply rename/delete delta)
     const combBlk = verilogBlocks.find(b => b.kind === "always_comb");
-    if (combBlk && combBlk.body.includes("ESTADO_0")) {
-      const combLines = ordered.map(s => {
-        const outExpr = s.outputs ? s.outputs.replace(/,\s*/g, "; ") + ";" : activeLevelInst.outputs.map(o => o.name + " = 0;").join(" ");
-        return "    " + s.name + ": begin\n        " + outExpr + "\n    end";
-      }).join("\n");
-      combBlk.body = "case (estado_atual)\n" + combLines + "\n    default: begin\n        " +
-        activeLevelInst.outputs.map(o => o.name + " = 0;").join(" ") + "\n    end\nendcase";
+    if (combBlk) {
+      if (force || !combBlk.userEdited) {
+        combBlk.body = buildCombBodyFromDiagram(ordered, activeLevelInst);
+        combBlk.userEdited = false;
+      } else if (renames.length > 0 || deletedNames.length > 0) {
+        combBlk.body = patchManualTextWithDelta(combBlk.body, renames, deletedNames);
+      }
     }
 
-    codeManuallyEdited = false;
     renderVerilogBlocks();
-    syncBlocksToCodeEditor();
-    document.getElementById("fsmStatus").textContent = "Estados do diagrama sincronizados nos blocos Verilog!";
+
+    // 5. Sync Code tab (Aba 3)
+    if (force) {
+      codeManuallyEdited = false;
+      syncBlocksToCodeEditor();
+    } else if (!codeManuallyEdited) {
+      syncBlocksToCodeEditor();
+    } else if (renames.length > 0 || deletedNames.length > 0 || dStates.length === 0) {
+      const ed = document.getElementById("verilogCodeEditor");
+      if (ed) {
+        ed.value = patchManualFullCode(ed.value, ordered, renames, deletedNames);
+      }
+    }
+
+    if (!silent) {
+      document.getElementById("fsmStatus").textContent =
+        ordered.length > 0
+          ? "Código e blocos sincronizados com os " + ordered.length + " estados do diagrama!"
+          : "Diagrama sem estados — blocos e código atualizados.";
+    }
   }
 
   function compileBlocksToVerilog() {
@@ -1066,7 +1420,7 @@
           inpN.style.flex = "2";
           inpN.value = it.name;
           inpN.placeholder = "NOME_ESTADO";
-          inpN.addEventListener("input", () => { it.name = inpN.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+          inpN.addEventListener("input", () => { it.name = inpN.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
 
           const eq = document.createElement("span");
           eq.textContent = "=";
@@ -1075,7 +1429,7 @@
           inpV.className = "v-input";
           inpV.style.width = "64px";
           inpV.value = it.val;
-          inpV.addEventListener("input", () => { it.val = inpV.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+          inpV.addEventListener("input", () => { it.val = inpV.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
 
           const rm = document.createElement("button");
           rm.className = "win-btn win-btn-sm";
@@ -1106,21 +1460,21 @@
         inpW.style.width = "64px";
         inpW.placeholder = "[31:0]";
         inpW.value = b.width || "";
-        inpW.addEventListener("input", () => { b.width = inpW.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+        inpW.addEventListener("input", () => { b.width = inpW.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
 
         const inpN = document.createElement("input");
         inpN.className = "v-input";
         inpN.style.flex = "1";
         inpN.placeholder = "nome_reg";
         inpN.value = b.name || "";
-        inpN.addEventListener("input", () => { b.name = inpN.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+        inpN.addEventListener("input", () => { b.name = inpN.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
 
         const inpI = document.createElement("input");
         inpI.className = "v-input";
         inpI.style.width = "60px";
         inpI.placeholder = "init";
         inpI.value = b.init !== undefined ? b.init : "";
-        inpI.addEventListener("input", () => { b.init = inpI.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+        inpI.addEventListener("input", () => { b.init = inpI.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
 
         row.append("reg ", inpW, inpN, " = ", inpI);
         card.appendChild(row);
@@ -1132,14 +1486,14 @@
         inpN.style.width = "110px";
         inpN.placeholder = "nome_wire";
         inpN.value = b.name || "";
-        inpN.addEventListener("input", () => { b.name = inpN.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+        inpN.addEventListener("input", () => { b.name = inpN.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
 
         const inpE = document.createElement("input");
         inpE.className = "v-input";
         inpE.style.flex = "1";
         inpE.placeholder = "expressão lógica";
         inpE.value = b.expr || "";
-        inpE.addEventListener("input", () => { b.expr = inpE.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+        inpE.addEventListener("input", () => { b.expr = inpE.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
 
         row.append("wire ", inpN, " = ", inpE);
         card.appendChild(row);
@@ -1151,7 +1505,7 @@
           inpS.className = "v-input";
           inpS.style.flex = "1";
           inpS.value = b.sens || "";
-          inpS.addEventListener("input", () => { b.sens = inpS.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+          inpS.addEventListener("input", () => { b.sens = inpS.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
           sRow.append("always @(", inpS, ") begin");
           card.appendChild(sRow);
         }
@@ -1160,7 +1514,7 @@
         ta.className = "v-textarea";
         ta.spellcheck = false;
         ta.value = b.body || "";
-        ta.addEventListener("input", () => { b.body = ta.value; codeManuallyEdited = false; syncBlocksToCodeEditor(); });
+        ta.addEventListener("input", () => { b.body = ta.value; b.userEdited = true; codeManuallyEdited = false; syncBlocksToCodeEditor(); saveCurrentLevelDraft(); });
         card.appendChild(ta);
 
         const helpers = document.createElement("div");
@@ -1183,8 +1537,10 @@
           hb.addEventListener("click", () => {
             ta.value += sn.txt;
             b.body = ta.value;
+            b.userEdited = true;
             codeManuallyEdited = false;
             syncBlocksToCodeEditor();
+            saveCurrentLevelDraft();
             ta.focus();
           });
           helpers.appendChild(hb);
@@ -1221,14 +1577,23 @@
     });
   });
 
-  bindEv("btnSyncDiagramToBlocks", "click", syncDiagramToBlocks);
+  bindEv("btnSyncDiagramToBlocks", "click", function () {
+    syncDiagramToBlocks({ force: true, silent: false });
+    saveCurrentLevelDraft();
+  });
+  bindEv("btnSyncDiagramToCode", "click", function () {
+    syncDiagramToBlocks({ force: true, silent: false });
+    saveCurrentLevelDraft();
+  });
   bindEv("btnRebuildCodeFromBlocks", "click", function () {
     codeManuallyEdited = false;
     syncBlocksToCodeEditor();
+    saveCurrentLevelDraft();
     document.getElementById("fsmStatus").textContent = "Código regerado a partir dos blocos.";
   });
   bindEv("verilogCodeEditor", "input", function () {
     codeManuallyEdited = true;
+    saveCurrentLevelDraft();
   });
 
   // ==================== FSM CONTROLS ====================
@@ -1240,8 +1605,13 @@
     document.getElementById("fsmPaneDiagram").classList.toggle("hidden", step !== "diagram");
     document.getElementById("fsmPaneBlocks").classList.toggle("hidden", step !== "blocks");
     document.getElementById("fsmPaneCode").classList.toggle("hidden", step !== "code");
-    if (step === "blocks") renderSyncRibbon();
-    if (step === "code" && !codeManuallyEdited) syncBlocksToCodeEditor();
+    if (step === "blocks") {
+      renderSyncRibbon();
+      if (!isLoadingLevel) syncDiagramToBlocks({ force: false, silent: true });
+    }
+    if (step === "code") {
+      if (!isLoadingLevel) syncDiagramToBlocks({ force: false, silent: true });
+    }
     if (!skipHistory) pushNavEntry({ screen: "fsm", step: step });
   }
 
@@ -1350,9 +1720,17 @@
           label: "Carregar na Prancheta",
           cls: "primary",
           onClick: function () {
-            fsmCtrl.loadSolution();
-            document.getElementById("verilogCodeEditor").value = activeLevelInst.solutionCode;
-            codeManuallyEdited = true;
+            isLoadingLevel = true;
+            try {
+              fsmCtrl.loadSolution(true);
+              lastDiagramStateMap = snapshotStateMap(fsmCtrl.getData().states);
+              syncDiagramToBlocks({ force: true, silent: true });
+              document.getElementById("verilogCodeEditor").value = activeLevelInst.solutionCode;
+              codeManuallyEdited = true;
+            } finally {
+              isLoadingLevel = false;
+            }
+            saveCurrentLevelDraft();
             closeModal();
             switchFsmStep("code");
             document.getElementById("fsmStatus").textContent = "Solução carregada! Clique em ▶ Validar para ver o testbench passar.";
@@ -1491,6 +1869,11 @@
     setupCollapsiblePanel("jkToolbox", "btnToggleJkToolbox", "veriGame_jkToolbox_hidden_v2", false, "btnExpandJkToolbox");
     setupCollapsiblePanel("fsmPaletteBar", "btnToggleFsmPalette", "veriGame_fsmPalette_col", true);
     setupDeviceBackButton();
+    window.addEventListener("pagehide", saveCurrentLevelDraft);
+    window.addEventListener("beforeunload", saveCurrentLevelDraft);
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) saveCurrentLevelDraft();
+    });
     renderMenu();
   } catch (err) {
     const box = document.getElementById("menuTabFsm");
