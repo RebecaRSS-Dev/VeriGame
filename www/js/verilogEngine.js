@@ -207,7 +207,7 @@ window.VerilogEngine = (function () {
       if (t.type === "num") {
         next();
         ast.constants.add(t.value);
-        return { kind: "num", value: t.value };
+        return { kind: "num", value: t.value, raw: t.raw };
       }
       if (match("(")) {
         const e = parseExpr();
@@ -1778,9 +1778,412 @@ window.VerilogEngine = (function () {
     return { ok: true, title: "Validado!", details: "Simulação concluída." };
   }
 
+  function exprToVerilog(node) {
+    if (!node) return "0";
+    switch (node.kind) {
+      case "num":
+        if (node.raw && /'b/i.test(node.raw)) return node.raw;
+        return String(node.value);
+      case "id":
+        return node.name;
+      case "index":
+        return node.name + "[" + exprToVerilog(node.idx) + "]";
+      case "slice":
+        return node.name + "[" + exprToVerilog(node.hi) + ":" + exprToVerilog(node.lo) + "]";
+      case "unary": {
+        const inner = exprToVerilog(node.arg);
+        const needParen = node.arg && (node.arg.kind === "bin" || node.arg.kind === "ternary");
+        return node.op + (needParen ? "(" + inner + ")" : inner);
+      }
+      case "bin": {
+        const lStr = exprToVerilog(node.left);
+        const rStr = exprToVerilog(node.right);
+        const lWrap = node.left && node.left.kind === "bin" && node.op === "&&" && node.left.op === "||";
+        const rWrap = node.right && node.right.kind === "bin" && node.op === "&&" && node.right.op === "||";
+        return (lWrap ? "(" + lStr + ")" : lStr) + " " + node.op + " " + (rWrap ? "(" + rStr + ")" : rStr);
+      }
+      case "ternary":
+        return "(" + exprToVerilog(node.cond) + " ? " + exprToVerilog(node.thenExpr) + " : " + exprToVerilog(node.elseExpr) + ")";
+      case "concat":
+        return "{" + (node.parts || []).map(exprToVerilog).join(", ") + "}";
+      default:
+        return "1";
+    }
+  }
+
+  function negateAstCond(node) {
+    if (!node) return { kind: "num", value: 1 };
+    if (node.kind === "unary" && node.op === "!") return node.arg;
+    if (node.kind === "bin") {
+      const flip = {
+        "==": "!=",
+        "!=": "==",
+        "===": "!==",
+        "!==": "===",
+        "<": ">=",
+        "<=": ">",
+        ">": "<=",
+        ">=": "<"
+      };
+      if (flip[node.op]) {
+        return { kind: "bin", op: flip[node.op], left: node.left, right: node.right };
+      }
+    }
+    return { kind: "unary", op: "!", arg: node };
+  }
+
+  function extractDiagramFromVerilog(code, levelInstance, existingDiagram) {
+    let ast;
+    try {
+      ast = parseVerilog(code);
+    } catch (err) {
+      return { ok: false, error: "Erro de sintaxe no Verilog: " + err.message };
+    }
+
+    const paramEntries = Object.entries(ast.params || {}).sort((a, b) => a[1] - b[1]);
+    const paramNames = paramEntries.map(e => e[0]);
+    const paramNameSet = new Set(paramNames);
+
+    function findParamByVal(val) {
+      const hit = paramEntries.find(e => e[1] === val);
+      return hit ? hit[0] : null;
+    }
+
+    // Collect all case statements across always blocks
+    const caseNodes = [];
+    function collectCases(stmt, blk) {
+      if (!stmt) return;
+      if (stmt.kind === "block") stmt.body.forEach(s => collectCases(s, blk));
+      else if (stmt.kind === "if") {
+        collectCases(stmt.thenStmt, blk);
+        collectCases(stmt.elseStmt, blk);
+      } else if (stmt.kind === "case") {
+        caseNodes.push({ node: stmt, blk: blk });
+        stmt.items.forEach(it => collectCases(it.stmt, blk));
+        collectCases(stmt.defaultStmt, blk);
+      }
+    }
+    ast.alwaysBlocks.forEach(b => collectCases(b.body, b));
+
+    // Identify primary state variable (e.g. estado_atual, estado, state)
+    let stateVar = null;
+    const caseVarScores = {};
+    caseNodes.forEach(cn => {
+      if (cn.node.expr && cn.node.expr.kind === "id") {
+        const vn = cn.node.expr.name;
+        let score = (caseVarScores[vn] || 0) + 1;
+        if (ast.regs[vn]) score += 3;
+        if (/estado|state|atual|cur/i.test(vn)) score += 4;
+        const labelHitsParam = cn.node.items.some(it =>
+          it.labels.some(l => l.kind === "id" && paramNameSet.has(l.name))
+        );
+        if (labelHitsParam) score += 6;
+        caseVarScores[vn] = score;
+      }
+    });
+    let bestScore = -1;
+    Object.keys(caseVarScores).forEach(vn => {
+      if (caseVarScores[vn] > bestScore) {
+        bestScore = caseVarScores[vn];
+        stateVar = vn;
+      }
+    });
+    if (!stateVar) {
+      const regNames = Object.keys(ast.regs || {});
+      stateVar = regNames.find(r => /estado|state/i.test(r)) || regNames[0] || "estado_atual";
+    }
+
+    // Detect next-state variable for 3-always FSMs (e.g., estado_atual <= proximo_estado)
+    let nextStateVar = null;
+    function scanNextStateVar(stmt) {
+      if (!stmt) return;
+      if (stmt.kind === "block") stmt.body.forEach(scanNextStateVar);
+      else if (stmt.kind === "if") {
+        scanNextStateVar(stmt.thenStmt);
+        scanNextStateVar(stmt.elseStmt);
+      } else if (stmt.kind === "case") {
+        stmt.items.forEach(it => scanNextStateVar(it.stmt));
+        scanNextStateVar(stmt.defaultStmt);
+      } else if (stmt.kind === "assign" && stmt.lhs === stateVar && stmt.rhs && stmt.rhs.kind === "id") {
+        const rhsName = stmt.rhs.name;
+        if (rhsName !== stateVar && !paramNameSet.has(rhsName) && ast.regs[rhsName]) {
+          nextStateVar = rhsName;
+        }
+      }
+    }
+    ast.alwaysBlocks.forEach(b => { if (b.isSeq) scanNextStateVar(b.body); });
+
+    const stateOrder = [];
+    function addStateName(name) {
+      if (!name || stateOrder.includes(name)) return;
+      stateOrder.push(name);
+    }
+
+    function resolveStateRef(expr) {
+      if (!expr) return null;
+      if (expr.kind === "id") {
+        if (paramNameSet.has(expr.name)) return expr.name;
+        if (stateOrder.includes(expr.name)) return expr.name;
+        return null;
+      }
+      if (expr.kind === "num") {
+        return findParamByVal(expr.value);
+      }
+      return null;
+    }
+
+    // Seed states from localparam / parameter declarations
+    paramNames.forEach(addStateName);
+
+    // Also collect any state labels referenced in case(stateVar)
+    const stateCaseNodes = caseNodes.filter(cn => cn.node.expr && cn.node.expr.kind === "id" && cn.node.expr.name === stateVar);
+    stateCaseNodes.forEach(cn => {
+      cn.node.items.forEach(it => {
+        it.labels.forEach(lbl => {
+          if (lbl.kind === "id") addStateName(lbl.name);
+          else if (lbl.kind === "num") {
+            const pName = findParamByVal(lbl.value);
+            if (pName) addStateName(pName);
+          }
+        });
+      });
+    });
+
+    if (stateOrder.length === 0) {
+      return {
+        ok: false,
+        error: "Nenhum estado encontrado (declare os estados em localparam/parameter ou use um bloco case)."
+      };
+    }
+
+    // Detect initial state from reset branch, initial block, or reg initializer
+    let initialStateName = null;
+    const rstSignal = levelInstance && levelInstance.reset ? levelInstance.reset : null;
+
+    function findAssignedState(stmt) {
+      if (!stmt) return null;
+      if (stmt.kind === "assign" && stmt.lhs === stateVar) {
+        return resolveStateRef(stmt.rhs);
+      }
+      if (stmt.kind === "block") {
+        for (const s of stmt.body) {
+          const hit = findAssignedState(s);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    }
+
+    for (const blk of ast.alwaysBlocks) {
+      if (!blk.isSeq) continue;
+      const bodyStmts = blk.body && blk.body.kind === "block" ? blk.body.body : [blk.body];
+      for (const s of bodyStmts) {
+        if (s && s.kind === "if") {
+          const condMentionsRst = rstSignal
+            ? exprMentions(s.cond, rstSignal)
+            : /rst|reset/i.test(exprToVerilog(s.cond));
+          if (condMentionsRst) {
+            const hit = findAssignedState(s.thenStmt);
+            if (hit) { initialStateName = hit; break; }
+          }
+        }
+      }
+      if (initialStateName) break;
+    }
+
+    if (!initialStateName) {
+      for (const initStmt of ast.initials || []) {
+        const hit = findAssignedState(initStmt);
+        if (hit) { initialStateName = hit; break; }
+      }
+    }
+    if (!initialStateName && ast.regs[stateVar] && ast.regs[stateVar].init !== undefined) {
+      const hit = findParamByVal(ast.regs[stateVar].init);
+      if (hit) initialStateName = hit;
+    }
+    if (!initialStateName) initialStateName = stateOrder[0];
+
+    // Collect output assignments per state (prefer combinational always @(*), fallback to sequential)
+    const outputNames = new Set();
+    if (levelInstance && Array.isArray(levelInstance.outputs)) {
+      levelInstance.outputs.forEach(o => outputNames.add(o.name));
+    }
+    Object.entries(ast.ports || {}).forEach(([k, v]) => {
+      if (v.dir === "output") outputNames.add(k);
+    });
+
+    const outputsByState = {};
+    function collectOutputAssigns(stmt, targetMap) {
+      if (!stmt) return;
+      if (stmt.kind === "block") stmt.body.forEach(s => collectOutputAssigns(s, targetMap));
+      else if (stmt.kind === "if") {
+        collectOutputAssigns(stmt.thenStmt, targetMap);
+        collectOutputAssigns(stmt.elseStmt, targetMap);
+      } else if (stmt.kind === "assign" && outputNames.has(stmt.lhs)) {
+        targetMap[stmt.lhs] = exprToVerilog(stmt.rhs);
+      }
+    }
+
+    // First pass: combinational always @(*)
+    stateCaseNodes.filter(cn => !cn.blk.isSeq).forEach(cn => {
+      cn.node.items.forEach(it => {
+        const map = {};
+        collectOutputAssigns(it.stmt, map);
+        if (Object.keys(map).length > 0) {
+          it.labels.forEach(lbl => {
+            const stName = resolveStateRef(lbl);
+            if (stName) outputsByState[stName] = Object.assign(outputsByState[stName] || {}, map);
+          });
+        }
+      });
+    });
+
+    // Second pass: sequential always (only for states without combinational outputs)
+    stateCaseNodes.filter(cn => cn.blk.isSeq).forEach(cn => {
+      cn.node.items.forEach(it => {
+        const map = {};
+        collectOutputAssigns(it.stmt, map);
+        if (Object.keys(map).length > 0) {
+          it.labels.forEach(lbl => {
+            const stName = resolveStateRef(lbl);
+            if (stName && !outputsByState[stName]) {
+              outputsByState[stName] = Object.assign({}, map);
+            }
+          });
+        }
+      });
+    });
+
+    // Extract transitions from all case(stateVar) statements
+    const rawTransitions = [];
+    const seenTrKeys = new Set();
+
+    function formatCondStack(condStack) {
+      if (!condStack || condStack.length === 0) return "1";
+      const parts = condStack.map(c => {
+        const s = exprToVerilog(c);
+        return (c && c.kind === "bin" && c.op === "||" && condStack.length > 1) ? "(" + s + ")" : s;
+      });
+      return parts.join(" && ");
+    }
+
+    function walkTransitions(stmt, fromName, condStack) {
+      if (!stmt) return;
+      if (stmt.kind === "block") {
+        stmt.body.forEach(s => walkTransitions(s, fromName, condStack));
+      } else if (stmt.kind === "if") {
+        walkTransitions(stmt.thenStmt, fromName, condStack.concat([stmt.cond]));
+        if (stmt.elseStmt) {
+          walkTransitions(stmt.elseStmt, fromName, condStack.concat([negateAstCond(stmt.cond)]));
+        }
+      } else if (stmt.kind === "assign") {
+        if (stmt.lhs === stateVar || (nextStateVar && stmt.lhs === nextStateVar)) {
+          const toName = resolveStateRef(stmt.rhs);
+          if (toName) {
+            const condStr = formatCondStack(condStack);
+            const key = fromName + "->" + toName + "::" + condStr;
+            if (!seenTrKeys.has(key)) {
+              seenTrKeys.add(key);
+              rawTransitions.push({ fromName, toName, cond: condStr });
+            }
+          }
+        }
+      }
+    }
+
+    stateCaseNodes.forEach(cn => {
+      cn.node.items.forEach(it => {
+        it.labels.forEach(lbl => {
+          const fromName = resolveStateRef(lbl);
+          if (fromName) walkTransitions(it.stmt, fromName, []);
+        });
+      });
+    });
+
+    // Build diagram states preserving existing positions & colors when names match
+    const oldStates = existingDiagram && Array.isArray(existingDiagram.states) ? existingDiagram.states : [];
+    const oldTransitions = existingDiagram && Array.isArray(existingDiagram.transitions) ? existingDiagram.transitions : [];
+    const oldByName = {};
+    const oldByLower = {};
+    oldStates.forEach(os => {
+      oldByName[os.name] = os;
+      oldByLower[os.name.toLowerCase()] = os;
+    });
+
+    const total = stateOrder.length;
+    const cx = 330;
+    const cy = 225;
+    const rx = total <= 2 ? 150 : total <= 4 ? 195 : 235;
+    const ry = total <= 2 ? 40 : total <= 4 ? 120 : 145;
+    const defaultColors = ["#ffffff", "#ffffc0", "#d8f0ff", "#d8ffd8", "#ffd8d8", "#f0d8ff", "#ffe4c0"];
+
+    const stateIdByName = {};
+    const newStates = stateOrder.map((name, idx) => {
+      const prev = oldByName[name] || oldByLower[name.toLowerCase()] || null;
+      const angle = (2 * Math.PI * idx) / Math.max(1, total) - Math.PI;
+      const autoX = Math.max(40, Math.min(760, Math.round((cx + rx * Math.cos(angle) - 50) / 10) * 10));
+      const autoY = Math.max(50, Math.min(580, Math.round((cy + ry * Math.sin(angle) - 30) / 10) * 10));
+
+      let outStr = "";
+      if (outputsByState[name]) {
+        outStr = Object.entries(outputsByState[name])
+          .map(([k, v]) => k + "=" + v)
+          .join(" ");
+      } else if (prev && prev.outputs) {
+        outStr = prev.outputs;
+      }
+
+      const id = prev ? prev.id : ("st_" + (idx + 1));
+      stateIdByName[name] = id;
+      return {
+        id: id,
+        name: name,
+        x: prev ? prev.x : autoX,
+        y: prev ? prev.y : autoY,
+        initial: name === initialStateName,
+        outputs: outStr,
+        color: prev ? (prev.color || "#ffffff") : defaultColors[idx % defaultColors.length]
+      };
+    });
+
+    // Preserve old caixinha offsets/rotations if same (fromName -> toName) arrow existed
+    const oldStateNameById = {};
+    oldStates.forEach(os => { oldStateNameById[os.id] = os.name; });
+
+    const newTransitions = [];
+    rawTransitions.forEach((rt, idx) => {
+      const fromId = stateIdByName[rt.fromName];
+      const toId = stateIdByName[rt.toName];
+      if (!fromId || !toId) return;
+      const matchOld = oldTransitions.find(ot =>
+        oldStateNameById[ot.from] === rt.fromName &&
+        oldStateNameById[ot.to] === rt.toName
+      );
+      newTransitions.push({
+        id: "tr_" + (idx + 1),
+        from: fromId,
+        to: toId,
+        cond: rt.cond,
+        isPlaceholder: false,
+        boxOffsetX: matchOld && Number.isFinite(matchOld.boxOffsetX) ? matchOld.boxOffsetX : 0,
+        boxOffsetY: matchOld && Number.isFinite(matchOld.boxOffsetY) ? matchOld.boxOffsetY : 0,
+        rotation: matchOld && Number.isFinite(matchOld.rotation) ? matchOld.rotation : 0
+      });
+    });
+
+    return {
+      ok: true,
+      states: newStates,
+      transitions: newTransitions,
+      initialStateName: initialStateName,
+      stateVar: stateVar
+    };
+  }
+
   return {
     parseVerilog,
     parseConditionExpr,
+    extractDiagramFromVerilog,
     validateDiagram,
     runTestbench
   };

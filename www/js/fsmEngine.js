@@ -748,9 +748,35 @@ window.FSMEngine = (function () {
 
     initPalette();
 
+    function setDiagramData(newStates, newTransitions, setOpts) {
+      const options = setOpts || {};
+      if (options.recordHistory) pushHistory();
+      states = JSON.parse(JSON.stringify(newStates || []));
+      transitions = JSON.parse(JSON.stringify(newTransitions || [])).map(tr => ({
+        id: tr.id,
+        from: tr.from,
+        to: tr.to,
+        cond: tr.cond || "1",
+        isPlaceholder: !!tr.isPlaceholder,
+        boxOffsetX: Number.isFinite(tr.boxOffsetX) ? tr.boxOffsetX : 0,
+        boxOffsetY: Number.isFinite(tr.boxOffsetY) ? tr.boxOffsetY : 0,
+        rotation: Number.isFinite(tr.rotation) ? tr.rotation : 0
+      }));
+      selectedStateId = null;
+      selectedTransitionId = null;
+      arrowSourceId = null;
+      nextId = computeNextId() + 2;
+      setTool("select");
+      fitView();
+      render();
+      notifySelection();
+      if (!options.silent) onChange();
+    }
+
     return {
       loadLevel,
       loadSolution,
+      setDiagramData,
       clearDiagram,
       setTool,
       render,

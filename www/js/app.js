@@ -25,6 +25,32 @@
     return btn;
   }
 
+  function ensureSidebarSyncButtons() {
+    const list = document.querySelector("#fsmPaneDiagram .toolbox-list");
+    if (!list) return;
+    const helpBtn = document.getElementById("btnFsmToolsHelp");
+
+    if (!document.getElementById("btnFsmSyncFromCode")) {
+      const bCode = document.createElement("button");
+      bCode.id = "btnFsmSyncFromCode";
+      bCode.className = "tool-btn sync-tool-btn";
+      bCode.title = "Sincronizar do Código (Aba 3 → Diagrama)";
+      bCode.innerHTML = '<span class="tool-ico tool-tag">&lt;/&gt;</span><span class="tool-micro">Código</span>';
+      if (helpBtn && helpBtn.parentNode === list) list.insertBefore(bCode, helpBtn);
+      else list.appendChild(bCode);
+    }
+
+    if (!document.getElementById("btnFsmSyncFromBlocks")) {
+      const bBlocks = document.createElement("button");
+      bBlocks.id = "btnFsmSyncFromBlocks";
+      bBlocks.className = "tool-btn sync-tool-btn";
+      bBlocks.title = "Sincronizar dos Blocos (Aba 2 → Diagrama)";
+      bBlocks.innerHTML = '<span class="tool-ico">🧱</span><span class="tool-micro">Blocos</span>';
+      if (helpBtn && helpBtn.parentNode === list) list.insertBefore(bBlocks, helpBtn);
+      else list.appendChild(bBlocks);
+    }
+  }
+
   function setupCollapsiblePanel(panelId, btnId, storageKey, isPalette, reopenBtnId) {
     const panel = document.getElementById(panelId);
     const btn = document.getElementById(btnId);
@@ -1654,7 +1680,9 @@
       { icon: "🧽", name: "Apagar", desc: "Toque em qualquer estado, seta ou caixinha para remover da prancheta." },
       { icon: "⚡", name: "Condição da Seta (só ativa com seta selecionada)", desc: "Abre o pop-up com as variáveis da fase, limites e operadores lógicos para definir o que causa a mudança de estado naquela direção." },
       { icon: "⟲ ⟳ ⌖", name: "Rotacionar e Centralizar Caixinha", desc: "Ao selecionar uma seta, aparecem botões acima da caixinha para girar (-15° / +15°) ou voltar ao centro da seta." },
-      { icon: "🗑️", name: "Limpar Prancheta", desc: "Remove todos os estados e setas do diagrama (pode ser desfeito com ↩)." }
+      { icon: "🗑️", name: "Limpar Prancheta", desc: "Remove todos os estados e setas do diagrama (pode ser desfeito com ↩)." },
+      { icon: "</>", name: "Sincronizar do Código (Aba 3 → Diagrama)", desc: "Lê o código Verilog da Aba 3 e gera/atualiza automaticamente os estados, saídas e setas com condições no diagrama (pode desfazer com ↩)." },
+      { icon: "🧱", name: "Sincronizar dos Blocos (Aba 2 → Diagrama)", desc: "Lê os blocos montados na Aba 2 e gera/atualiza automaticamente o diagrama na prancheta (pode desfazer com ↩)." }
     ]);
   }
 
@@ -1676,8 +1704,64 @@
 
   bindEv("btnFsmUndo", "click", () => fsmCtrl.undo());
   bindEv("btnFsmRedo", "click", () => fsmCtrl.redo());
+  function applyExtractedDiagram(sourceLabel, codeText) {
+    if (!activeLevelInst) return;
+    if (!codeText || !codeText.trim()) {
+      openModal({
+        icon: "⚠️",
+        title: "Nada para Sincronizar",
+        body: "<p>A aba de <strong>" + escapeHtml(sourceLabel) + "</strong> está vazia. Preencha os estados/blocos antes de sincronizar para o diagrama.</p>",
+        buttons: [{ label: "OK", cls: "primary", onClick: closeModal }]
+      });
+      return;
+    }
+
+    const res = window.VerilogEngine.extractDiagramFromVerilog(codeText, activeLevelInst, fsmCtrl.getData());
+    if (!res.ok) {
+      openModal({
+        icon: "❌",
+        title: "Não foi possível sincronizar (" + sourceLabel + ")",
+        body: '<p style="color:#800000;">' + escapeHtml(res.error) + "</p>" +
+              '<p style="font-size:12px;color:#404040;">Corrija o código/blocos e tente novamente.</p>',
+        buttons: [{ label: "Entendi", cls: "primary", onClick: closeModal }]
+      });
+      return;
+    }
+
+    isLoadingLevel = true;
+    try {
+      fsmCtrl.setDiagramData(res.states, res.transitions, { recordHistory: true, silent: true });
+      lastDiagramStateMap = snapshotStateMap(res.states);
+    } finally {
+      isLoadingLevel = false;
+    }
+
+    renderSyncRibbon();
+    saveCurrentLevelDraft();
+    document.getElementById("fsmStatus").textContent =
+      "Diagrama sincronizado (" + sourceLabel + "): " + res.states.length + " estados e " + res.transitions.length + " setas.";
+  }
+
+  function syncDiagramFromCode() {
+    const ed = document.getElementById("verilogCodeEditor");
+    const codeText = ed ? ed.value : compileBlocksToVerilog();
+    applyExtractedDiagram("Código", codeText);
+  }
+
+  function syncDiagramFromBlocks() {
+    const codeText = compileBlocksToVerilog();
+    if (!codeManuallyEdited) {
+      const ed = document.getElementById("verilogCodeEditor");
+      if (ed) ed.value = codeText;
+    }
+    applyExtractedDiagram("Blocos", codeText);
+  }
+
   bindEv("btnFsmToolsHelp", "click", showFsmToolsGuide);
   ensureTransitionCondButton();
+  ensureSidebarSyncButtons();
+  bindEv("btnFsmSyncFromCode", "click", syncDiagramFromCode);
+  bindEv("btnFsmSyncFromBlocks", "click", syncDiagramFromBlocks);
   bindEv("btnFsmTransitionCond", "click", function () {
     fsmCtrl.editSelectedTransition();
   });

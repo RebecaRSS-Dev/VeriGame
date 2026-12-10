@@ -1381,3 +1381,35 @@ html, body {
   gap: 5px;
   flex-wrap: wrap;
 }
+
+.tool-btn.sync-tool-btn {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px 2px;
+  background: #e2f5e8;
+  color: #004d26;
+  border-color: #ffffff #006030 #006030 #ffffff;
+}
+
+.tool-btn.sync-tool-btn:active {
+  background: #c8ebd4;
+  border-color: #006030 #ffffff #ffffff #006030;
+}
+
+.tool-btn.sync-tool-btn .tool-ico {
+  font-size: 15px;
+}
+
+.tool-btn.sync-tool-btn .tool-ico.tool-tag {
+  font-size: 11px;
+  font-weight: bold;
+}
+
+.tool-micro {
+  font-size: 8.5px;
+  font-weight: bold;
+  line-height: 1;
+  letter-spacing: -0.2px;
+  font-family: "MS Sans Serif", Tahoma, sans-serif;
+}
