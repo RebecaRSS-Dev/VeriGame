@@ -118,7 +118,23 @@ window.VerilogEngine = (function () {
       return Math.max(1, Math.abs(mVal - lVal) + 1);
     }
 
-    function parseExpr() { return parseTernary(); }
+    function isConstNode(node) {
+      if (!node) return false;
+      if (node.kind === "num") return true;
+      if (node.kind === "id") return ast.params[node.name] !== undefined;
+      if (node.kind === "unary") return isConstNode(node.arg);
+      if (node.kind === "bin") return isConstNode(node.left) && isConstNode(node.right);
+      return false;
+    }
+    function recordConst(node) {
+      if (isConstNode(node)) {
+        const v = evalConst(node, ast.params);
+        if (Number.isFinite(v) && v >= 0) ast.constants.add(Math.trunc(v));
+      }
+      return node;
+    }
+
+    function parseExpr() { return recordConst(parseTernary()); }
     function parseTernary() {
       let node = parseOr();
       if (match("?")) {
@@ -174,7 +190,7 @@ window.VerilogEngine = (function () {
       let left = parseAdd();
       while (peek() && ["<<", ">>"].includes(peek().value)) {
         const op = next().value;
-        left = { kind: "bin", op, left, right: parseAdd() };
+        left = recordConst({ kind: "bin", op, left, right: parseAdd() });
       }
       return left;
     }
@@ -182,7 +198,7 @@ window.VerilogEngine = (function () {
       let left = parseMul();
       while (peek() && (peek().value === "+" || peek().value === "-")) {
         const op = next().value;
-        left = { kind: "bin", op, left, right: parseMul() };
+        left = recordConst({ kind: "bin", op, left, right: parseMul() });
       }
       return left;
     }
@@ -190,7 +206,7 @@ window.VerilogEngine = (function () {
       let left = parseUnary();
       while (peek() && ["*", "/", "%"].includes(peek().value)) {
         const op = next().value;
-        left = { kind: "bin", op, left, right: parseUnary() };
+        left = recordConst({ kind: "bin", op, left, right: parseUnary() });
       }
       return left;
     }
@@ -344,6 +360,8 @@ window.VerilogEngine = (function () {
       if (isDir) {
         if (match("reg")) isReg = true;
         else match("wire");
+      } else if (keyword === "localparam" || keyword === "parameter") {
+        match("integer");
       }
       let width = keyword === "integer" ? 32 : parseWidth();
       while (peek() && peek().value !== ";") {
@@ -472,7 +490,7 @@ window.VerilogEngine = (function () {
 
   function maskWidth(val, width) {
     if (!width || width >= 32) return val >>> 0;
-    const mask = (1 << width) - 1;
+    const mask = width === 31 ? 0x7fffffff : ((1 << width) - 1);
     return (val & mask) >>> 0;
   }
 
@@ -578,9 +596,22 @@ window.VerilogEngine = (function () {
       widths[k] = v.width || 1;
     }
 
-    const sortedConstants = Array.from(ast.constants)
-      .filter(c => Number.isFinite(c) && c >= 0)
-      .sort((a, b) => a - b);
+    const constSet = new Set();
+    ast.constants.forEach(c => {
+      if (Number.isFinite(c) && c >= 0) constSet.add(Math.trunc(c));
+    });
+    if (levelInstance && levelInstance.testConfig) {
+      const tc = levelInstance.testConfig;
+      ["cycles", "cVerde", "cAmarelo", "cVermelho", "half"].forEach(key => {
+        if (Number.isFinite(tc[key]) && tc[key] >= 0) {
+          const v = Math.trunc(tc[key]);
+          constSet.add(v);
+          if (v > 0) constSet.add(v - 1);
+        }
+      });
+    }
+    const sortedConstants = Array.from(constSet).sort((a, b) => a - b);
+    let totalRealTicks = 0;
 
     function evalExpr(expr) {
       if (!expr) return 0;
@@ -766,7 +797,20 @@ window.VerilogEngine = (function () {
         const prev = applyInputs(inMap);
         triggerAsync(prev);
       }
+      let callIters = 0;
+      const MAX_CALL_ITERS = 25000;
+      const MAX_TOTAL_TICKS = 80000;
+
       while (done < totalSteps) {
+        callIters++;
+        totalRealTicks++;
+        if (callIters > MAX_CALL_ITERS || totalRealTicks > MAX_TOTAL_TICKS) {
+          throw new Error(
+            "Simulação interrompida para evitar travamento (limite de ciclos sem estabilizar atingido). " +
+            "Verifique se o contador está incrementando corretamente ou se há oscilação contínua entre estados no seu Verilog."
+          );
+        }
+
         const rem = totalSteps - done;
         if (rem <= 12) {
           clockTick(null);
@@ -786,23 +830,56 @@ window.VerilogEngine = (function () {
           if (state[k] !== snap0[k]) diffs.push({ k, delta: state[k] - snap0[k], val: state[k] });
         }
 
+        // Fixed-point: no register changed while inputs are constant -> state will remain identical
+        if (diffs.length === 0) {
+          done = totalSteps;
+          if (invariantFn) invariantFn(state, done);
+          break;
+        }
+
         if (diffs.length === 1 && diffs[0].delta === 1 && (widths[diffs[0].k] || 1) >= 8) {
           const counterName = diffs[0].k;
           const curVal = diffs[0].val;
-          let nextTarget = Infinity;
-          for (const c of sortedConstants) {
-            if (c > curVal + 2) { nextTarget = c; break; }
+          const w = widths[counterName] || 32;
+          const nearConst = sortedConstants.some(c => c >= curVal - 1 && c <= curVal + 2);
+          if (!nearConst) {
+            let nextTarget = Infinity;
+            for (const c of sortedConstants) {
+              if (c > curVal + 2) { nextTarget = c; break; }
+            }
+            const regMax = w >= 32 ? 0xffffffff : (w === 31 ? 0x7fffffff : ((1 << w) - 1));
+            if (regMax > curVal && regMax < nextTarget) nextTarget = regMax;
+            const maxSafe = rem - 3;
+            let jump = maxSafe;
+            if (Number.isFinite(nextTarget)) {
+              jump = Math.min(maxSafe, nextTarget - curVal - 2);
+            }
+            if (jump > 2) {
+              state[counterName] = maskWidth(curVal + jump, w);
+              done += jump;
+              evalComb();
+              if (invariantFn) invariantFn(state, done);
+            }
           }
-          const maxSafe = rem - 3;
-          let jump = maxSafe;
-          if (Number.isFinite(nextTarget)) {
-            jump = Math.min(maxSafe, nextTarget - curVal - 2);
-          }
-          if (jump > 2) {
-            state[counterName] = maskWidth(curVal + jump, widths[counterName]);
-            done += jump;
-            evalComb();
-            if (invariantFn) invariantFn(state, done);
+        } else if (diffs.length === 1 && diffs[0].delta === -1 && (widths[diffs[0].k] || 1) >= 8) {
+          const counterName = diffs[0].k;
+          const curVal = diffs[0].val;
+          const w = widths[counterName] || 32;
+          const nearConst = sortedConstants.some(c => c >= curVal - 2 && c <= curVal + 1);
+          if (!nearConst) {
+            let prevTarget = 0;
+            for (const c of sortedConstants) {
+              if (c < curVal - 2) prevTarget = c;
+              else break;
+            }
+            const maxSafe = rem - 3;
+            const jump = Math.min(maxSafe, curVal - prevTarget - 2);
+            if (jump > 2) {
+              state[counterName] = maskWidth(curVal - jump, w);
+              done += jump;
+              evalComb();
+              if (invariantFn) invariantFn(state, done);
+            }
           }
         }
       }
@@ -1134,6 +1211,26 @@ window.VerilogEngine = (function () {
       return cur;
     }
 
+    function stepAtTime(curId, baseEnv, targetCycles, fimVal) {
+      let nxt = stepGraph(curId, makeEnv(baseEnv, targetCycles, fimVal));
+      if (nxt === curId && targetCycles > 0) {
+        nxt = stepGraph(curId, makeEnv(baseEnv, targetCycles - 1, fimVal));
+      }
+      return nxt;
+    }
+
+    function settleUnconditional(startId, baseEnv, maxHops) {
+      let cur = startId;
+      const visited = new Set([cur]);
+      for (let h = 0; h < (maxHops || 2); h++) {
+        const nxt = stepGraph(cur, makeEnv(baseEnv, 0, 0));
+        if (nxt === cur || visited.has(nxt)) break;
+        cur = nxt;
+        visited.add(cur);
+      }
+      return cur;
+    }
+
     const t = levelInstance.testType;
     const cfg = levelInstance.testConfig || {};
 
@@ -1181,7 +1278,7 @@ window.VerilogEngine = (function () {
       }
 
       // 4. At exact cycles with button pressed, must advance out of debounce
-      const afterDeb = stepGraph(debId, makeEnv(basePressed, cfg.cycles));
+      const afterDeb = stepAtTime(debId, basePressed, cfg.cycles);
       if (afterDeb === debId) {
         return {
           ok: false,
@@ -1208,21 +1305,24 @@ window.VerilogEngine = (function () {
       if (stepGraph(sV, makeEnv(env, Math.floor(cfg.cVerde * 0.5), 0)) !== sV) {
         return { ok: false, title: "Tempo do VERDE errado no diagrama", details: "A seta saindo de '" + stateMap[sV].name + "' disparou antes de completar " + cfg.cVerde.toLocaleString("pt-BR") + " ciclos." };
       }
-      const sA = stepGraph(sV, makeEnv(env, cfg.cVerde, 1));
-      if (sA === sV) {
+      const rawA = stepAtTime(sV, env, cfg.cVerde, 1);
+      if (rawA === sV) {
         return { ok: false, title: "Seta VERDE → AMARELO não disparou", details: "Após " + cfg.cVerde.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sV].name + "', nenhuma seta avançou para o estado Amarelo." };
       }
+      const sA = settleUnconditional(rawA, env, 2);
       if (stepGraph(sA, makeEnv(env, Math.floor(cfg.cAmarelo * 0.5), 0)) !== sA) {
         return { ok: false, title: "Tempo do AMARELO errado no diagrama", details: "A seta saindo de '" + stateMap[sA].name + "' disparou antes de completar " + cfg.cAmarelo.toLocaleString("pt-BR") + " ciclos." };
       }
-      const sR = stepGraph(sA, makeEnv(env, cfg.cAmarelo, 1));
-      if (sR === sA || sR === sV) {
+      const rawR = stepAtTime(sA, env, cfg.cAmarelo, 1);
+      const sR = settleUnconditional(rawR, env, 2);
+      if (rawR === sA || sR === sA || sR === sV) {
         return { ok: false, title: "Seta AMARELO → VERMELHO falhou", details: "Após " + cfg.cAmarelo.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sA].name + "', a seta deve levar ao 3º estado (Vermelho)." };
       }
       if (stepGraph(sR, makeEnv(env, Math.floor(cfg.cVermelho * 0.5), 0)) !== sR) {
         return { ok: false, title: "Tempo do VERMELHO errado no diagrama", details: "A seta saindo de '" + stateMap[sR].name + "' disparou antes de completar " + cfg.cVermelho.toLocaleString("pt-BR") + " ciclos." };
       }
-      const backV = stepGraph(sR, makeEnv(env, cfg.cVermelho, 1));
+      const rawBack = stepAtTime(sR, env, cfg.cVermelho, 1);
+      const backV = settleUnconditional(rawBack, env, 2);
       if (backV !== sV) {
         return { ok: false, title: "Seta VERMELHO → VERDE falhou", details: "Após " + cfg.cVermelho.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sR].name + "', a seta deve retornar ao estado inicial '" + stateMap[sV].name + "'." };
       }
@@ -1231,7 +1331,7 @@ window.VerilogEngine = (function () {
       if (stepGraph(s0, makeEnv({ RST: 0, M: 0 }, Math.floor(cfg.cycles * 0.5))) !== s0) {
         return { ok: false, title: "Temporizador adiantado no diagrama", details: "A seta saindo de '" + stateMap[s0].name + "' disparou antes de completar " + cfg.cycles.toLocaleString("pt-BR") + " ciclos." };
       }
-      const sInc = stepGraph(s0, makeEnv({ RST: 0, M: 0 }, cfg.cycles));
+      const sInc = stepAtTime(s0, { RST: 0, M: 0 }, cfg.cycles);
       if (sInc === s0) {
         return { ok: false, title: "Seta de incremento não disparou", details: "Com RST == 0 e contador == " + cfg.cycles.toLocaleString("pt-BR") + ", o diagrama não saiu de '" + stateMap[s0].name + "'." };
       }
@@ -1259,11 +1359,11 @@ window.VerilogEngine = (function () {
       if (stepGraph(sSirOn, makeEnv({ rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, Math.floor(cfg.cycles * 0.5))) !== sSirOn) {
         return { ok: false, title: "Tempo da sirene incorreto no diagrama", details: "A sirene trocou de estado antes de completar " + cfg.cycles.toLocaleString("pt-BR") + " ciclos." };
       }
-      const sSirOff = stepGraph(sSirOn, makeEnv({ rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, cfg.cycles));
+      const sSirOff = settleUnconditional(stepAtTime(sSirOn, { rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, cfg.cycles), { rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, 1);
       if (sSirOff === sSirOn || sSirOff === sNorm || sSirOff === sOff) {
         return { ok: false, title: "Seta de piscada da sirene falhou", details: "Após " + cfg.cycles.toLocaleString("pt-BR") + " ciclos com porta aberta em '" + stateMap[sSirOn].name + "', nenhuma seta levou ao estado de sirene desligada." };
       }
-      const sSirBack = stepGraph(sSirOff, makeEnv({ rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, cfg.cycles));
+      const sSirBack = settleUnconditional(stepAtTime(sSirOff, { rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, cfg.cycles), { rst: 0, IG: 1, P1: 0, P2: 1, M: 1 }, 1);
       if (sSirBack !== sSirOn) {
         return { ok: false, title: "Retorno da piscada da sirene falhou", details: "Após " + cfg.cycles.toLocaleString("pt-BR") + " ciclos em '" + stateMap[sSirOff].name + "', a seta deve voltar para '" + stateMap[sSirOn].name + "'." };
       }
@@ -1276,14 +1376,14 @@ window.VerilogEngine = (function () {
       if (stepGraph(sOff, makeEnv({ Reset: 0, M: cfg.tMax + 3 }, Math.floor(cfg.cycles * 0.5))) !== sOff) {
         return { ok: false, title: "Leitura antes do período no diagrama", details: "O compressor ligou antes de completar " + cfg.cycles.toLocaleString("pt-BR") + " ciclos." };
       }
-      const sOn = stepGraph(sOff, makeEnv({ Reset: 0, M: cfg.tMax + 3 }, cfg.cycles));
+      const sOn = settleUnconditional(stepAtTime(sOff, { Reset: 0, M: cfg.tMax + 3 }, cfg.cycles), { Reset: 0, M: cfg.tMax + 3 }, 1);
       if (sOn === sOff) {
         return { ok: false, title: "Seta para ligar compressor não disparou", details: "Com M > " + cfg.tMax + " e contador == " + cfg.cycles.toLocaleString("pt-BR") + ", o diagrama não saiu de '" + stateMap[sOff].name + "'." };
       }
       if (stepGraph(sOn, makeEnv({ Reset: 0, M: mid }, cfg.cycles)) !== sOn) {
         return { ok: false, title: "Falha na histerese do diagrama", details: "Na faixa intermediária (M == " + mid + "°C), o estado '" + stateMap[sOn].name + "' não deveria desligar o compressor." };
       }
-      const backOff = stepGraph(sOn, makeEnv({ Reset: 0, M: cfg.tMin - 2 }, cfg.cycles));
+      const backOff = settleUnconditional(stepAtTime(sOn, { Reset: 0, M: cfg.tMin - 2 }, cfg.cycles), { Reset: 0, M: cfg.tMin - 2 }, 1);
       if (backOff !== sOff) {
         return { ok: false, title: "Seta para desligar compressor falhou", details: "Com M < " + cfg.tMin + " e contador == " + cfg.cycles.toLocaleString("pt-BR") + ", o diagrama deve voltar para '" + stateMap[sOff].name + "'." };
       }

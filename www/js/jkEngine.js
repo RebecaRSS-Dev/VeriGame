@@ -122,10 +122,18 @@ window.JKEngine = (function () {
     const pinVals = {};
 
     function getPin(key) {
-      if (pinVals[key] !== undefined) return pinVals[key];
-      const drv = driverOf[key];
-      if (!drv) return null;
-      return pinVals[drv] !== undefined ? pinVals[drv] : null;
+      if (driverOf[key]) {
+        const drv = driverOf[key];
+        return pinVals[drv] !== undefined ? pinVals[drv] : null;
+      }
+      return pinVals[key] !== undefined ? pinVals[key] : null;
+    }
+
+    function syncPrevClks() {
+      for (const id of Object.keys(ffState)) {
+        const curClk = getPin(id + ":CLK");
+        ffState[id].prevClk = curClk === null ? 0 : curClk;
+      }
     }
 
     function refreshOutputs() {
@@ -146,6 +154,7 @@ window.JKEngine = (function () {
 
     function evalGatesAndAsync() {
       refreshOutputs();
+      let asyncFired = false;
       for (let pass = 0; pass < 24; pass++) {
         let changed = false;
 
@@ -188,8 +197,10 @@ window.JKEngine = (function () {
           }
           const st = ffState[c.id];
           if (clrn === 0 && prn !== 0) {
+            asyncFired = true;
             if (st.q !== 0) { st.q = 0; changed = true; }
           } else if (prn === 0 && clrn !== 0) {
+            asyncFired = true;
             if (st.q !== 1) { st.q = 1; changed = true; }
           }
           pinVals[c.id + ":Q"] = st.q;
@@ -202,6 +213,7 @@ window.JKEngine = (function () {
 
         if (!changed) break;
       }
+      return asyncFired;
     }
 
     function propagateEdges() {
@@ -235,7 +247,11 @@ window.JKEngine = (function () {
         for (const item of toToggle) {
           ffState[item.id].q = item.nextQ;
         }
-        evalGatesAndAsync();
+        const asyncHappened = evalGatesAndAsync();
+        if (asyncHappened) {
+          syncPrevClks();
+          break;
+        }
       }
       evalGatesAndAsync();
     }
@@ -296,6 +312,7 @@ window.JKEngine = (function () {
       setInput,
       pulseClock,
       resetAllFF,
+      getPin,
       getProbeVal,
       getBusValue,
       evalGatesAndAsync
@@ -842,7 +859,7 @@ window.JKEngine = (function () {
         for (const pin of def.pins) {
           const pinKey = ent.id + ":" + pin.name;
           const pinEl = document.createElement("div");
-          const val = liveSim ? liveSim.pinVals[pinKey] : null;
+          const val = liveSim ? liveSim.getPin(pinKey) : null;
           let cls = "jk-pin " + (pin.dir === "out" ? "out-pin" : "in-pin");
           if (val === 1) cls += " pin-high";
           else if (val === 0) cls += " pin-low";
