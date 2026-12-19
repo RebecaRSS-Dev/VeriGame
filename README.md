@@ -1,6 +1,6 @@
 # VeriGame (Android APK Offline)
 
-Jogo educativo interativo de **Sistemas Digitais (IF675)** com visual clássico **MS Paint (Windows 95/98)**, 100% offline e sem anúncios.
+Jogo educativo interativo de **Sistemas Digitais (IF675)** com visual clássico **MS Paint (Windows 95/98)**, 100% offline — Autoria: **rrss@cin.ufpe.br**.
 
 ## Conteúdo Incluído
 - **13 Fases de Máquinas de Estados Finitos (FSM + Verilog em Blocos)**: Debouncing (4 MHz/30 ms, 8 MHz/20 ms, 5 MHz/10 ms), Semáforo 60 MHz, Contador 4 s com pulso de Reset, ECU Automotiva, Controlador de Ar-Condicionado com Histerese, Protocolo Serial, Múltiplos de 3 e 5, Divisores de Frequência, Detector de Pulsos de Largura 2 e Contador Condicional.

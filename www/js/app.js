@@ -1304,6 +1304,7 @@
         <p><strong>2. Bancada Flip-Flop JK:</strong></p>
         <p>• Adicione FFs JK e portas pela barra esquerda estilo Paint, arraste e use <strong>🔌 Fio</strong> tocando pino de saída → pino de entrada.</p>
         <p>• Arraste o fundo para mover lateralmente e use Zoom (+/-) para circuitos de 6 bits.</p>
+        <p style="margin-top:8px;padding-top:6px;border-top:1px solid #808080;"><strong>Autoria:</strong> rrss@cin.ufpe.br</p>
       `,
       buttons: [{ label: "Entendi!", cls: "primary", onClick: closeModal }]
     });
