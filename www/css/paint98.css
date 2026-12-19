@@ -1413,3 +1413,176 @@ html, body {
   letter-spacing: -0.2px;
   font-family: "MS Sans Serif", Tahoma, sans-serif;
 }
+
+/* ==================== JK 7 GATES, CLOCK ICON & SIMULATION TAB ==================== */
+.tool-btn.clock-tool-btn {
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  padding: 4px 2px;
+  background: #fff4c4;
+  color: #804000;
+  border-color: #ffffff #804000 #804000 #ffffff;
+}
+
+.tool-btn.clock-tool-btn .tool-ico {
+  font-size: 16px;
+}
+
+.tool-btn.gate-tool-btn {
+  min-height: 33px;
+  padding: 3px 1px;
+  background: #e4f0ff;
+  color: #000080;
+}
+
+.tool-btn.gate-tool-btn .tool-tag {
+  font-size: 10.5px;
+  letter-spacing: -0.5px;
+}
+
+.gate-count-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+
+.gate-count-btn {
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: bold;
+}
+
+.gate-type-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.jk-sim-workspace {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--win-bg);
+}
+
+.jk-sim-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--win-bg);
+  border-bottom: 1px solid var(--win-shadow);
+  flex-shrink: 0;
+}
+
+.jk-dur-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.jk-dur-btn.active {
+  background: #000080;
+  color: #ffffff;
+  border-color: #000000 #ffffff #ffffff #000000;
+}
+
+.jk-sim-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jk-sim-card {
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.jk-sim-card-title {
+  font-weight: bold;
+  font-size: 13.5px;
+  color: var(--win-navy);
+}
+
+.jk-wave-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  background: #101820;
+  padding: 6px;
+  border-radius: 8px;
+}
+
+.jk-table-scroll {
+  overflow-x: auto;
+  max-height: 300px;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 8px;
+}
+
+.jk-sim-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: "Courier New", monospace;
+  font-size: 12px;
+}
+
+.jk-sim-table th {
+  position: sticky;
+  top: 0;
+  background: #000080;
+  color: #ffffff;
+  padding: 6px 7px;
+  text-align: center;
+  border-bottom: 2px solid #000000;
+  white-space: nowrap;
+}
+
+.jk-sim-table td {
+  padding: 5px 7px;
+  text-align: center;
+  border-bottom: 1px solid #d0d0d0;
+  white-space: nowrap;
+}
+
+.jk-sim-table tr.row-changed {
+  background: #e8ffe8;
+  font-weight: bold;
+}
+
+.jk-sim-table tr:nth-child(even):not(.row-changed) {
+  background: #f6f6f6;
+}
+
+.wave-preview-box {
+  background: #101820;
+  padding: 5px;
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.clock-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.interval-builder-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+}

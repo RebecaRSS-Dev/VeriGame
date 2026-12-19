@@ -618,6 +618,393 @@
     }
   });
 
+  function openJkGateConfigModal(comp, onApply) {
+    let selectedType = comp.type || "AND";
+    let selectedInputs = selectedType === "NOT" ? 1 : (Number.isFinite(comp.numInputs) ? comp.numInputs : 2);
+
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;flex-direction:column;gap:10px;";
+
+    const typeSec = document.createElement("div");
+    typeSec.className = "cond-popup-section";
+    typeSec.innerHTML = '<div class="cond-popup-section-title">🚪 Tipo de Porta Lógica</div>';
+    const typeGrid = document.createElement("div");
+    typeGrid.className = "gate-type-grid";
+    const typeBtns = [];
+
+    const countSec = document.createElement("div");
+    countSec.className = "cond-popup-section";
+    const countTitle = document.createElement("div");
+    countTitle.className = "cond-popup-section-title";
+    countTitle.textContent = "🔌 Número de Entradas (1 a 10)";
+    const countGrid = document.createElement("div");
+    countGrid.className = "gate-count-grid";
+    const countNote = document.createElement("div");
+    countNote.style.cssText = "font-size:11.5px;color:#505050;";
+    const countBtns = [];
+
+    function refreshSelectionUI() {
+      typeBtns.forEach(item => {
+        item.btn.classList.toggle("active", item.t === selectedType);
+        item.btn.classList.toggle("primary", item.t === selectedType);
+      });
+      const isNot = selectedType === "NOT";
+      if (isNot) selectedInputs = 1;
+      countBtns.forEach(item => {
+        item.btn.disabled = isNot && item.n !== 1;
+        item.btn.classList.toggle("active", item.n === selectedInputs);
+        item.btn.classList.toggle("primary", item.n === selectedInputs);
+      });
+      countNote.textContent = isNot
+        ? "A porta NOT (inversor) possui sempre 1 entrada."
+        : "Selecionado: " + selectedType + " com " + selectedInputs + (selectedInputs === 1 ? " entrada." : " entradas.");
+    }
+
+    window.JKEngine.LOGIC_GATE_TYPES.forEach(t => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "win-btn win-btn-sm";
+      b.textContent = t;
+      b.addEventListener("click", function () {
+        const wasNot = selectedType === "NOT";
+        selectedType = t;
+        if (wasNot && t !== "NOT" && selectedInputs < 2) selectedInputs = 2;
+        refreshSelectionUI();
+      });
+      typeBtns.push({ t, btn: b });
+      typeGrid.appendChild(b);
+    });
+    typeSec.appendChild(typeGrid);
+    wrap.appendChild(typeSec);
+
+    for (let n = 1; n <= 10; n++) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "win-btn gate-count-btn";
+      b.textContent = String(n);
+      b.addEventListener("click", function () {
+        if (selectedType === "NOT" && n !== 1) return;
+        selectedInputs = n;
+        refreshSelectionUI();
+      });
+      countBtns.push({ n, btn: b });
+      countGrid.appendChild(b);
+    }
+    countSec.appendChild(countTitle);
+    countSec.appendChild(countGrid);
+    countSec.appendChild(countNote);
+    wrap.appendChild(countSec);
+
+    refreshSelectionUI();
+
+    openModal({
+      icon: "🚪",
+      title: "Configurar Porta Lógica (" + (comp.label || comp.type) + ")",
+      body: wrap,
+      buttons: [
+        { label: "Cancelar", onClick: closeModal },
+        {
+          label: "Aplicar",
+          cls: "primary",
+          onClick: function () {
+            closeModal();
+            onApply(selectedType, selectedInputs);
+          }
+        }
+      ]
+    });
+  }
+
+  function renderMiniWaveSvg(cfg, durationSec) {
+    const gen = window.JKEngine.generateSignalSegments(cfg, durationSec);
+    const segs = gen.segments;
+    const w = 320;
+    const h = 58;
+    const padL = 8;
+    const padR = 8;
+    const usableW = w - padL - padR;
+    const yHigh = 14;
+    const yLow = 40;
+    const pts = [];
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      const x1 = padL + (s.start / durationSec) * usableW;
+      const x2 = padL + (s.end / durationSec) * usableW;
+      const y = s.val ? yHigh : yLow;
+      if (i === 0) pts.push(x1.toFixed(1) + "," + y);
+      else pts.push(x1.toFixed(1) + "," + y);
+      pts.push(x2.toFixed(1) + "," + y);
+    }
+    let ticks = "";
+    const step = durationSec <= 5 ? 1 : (durationSec <= 10 ? 2 : 5);
+    for (let s = 0; s <= durationSec; s += step) {
+      const tx = padL + (s / durationSec) * usableW;
+      ticks += '<line x1="' + tx.toFixed(1) + '" y1="6" x2="' + tx.toFixed(1) + '" y2="44" stroke="rgba(255,255,255,0.16)" stroke-width="1"/>';
+      ticks += '<text x="' + tx.toFixed(1) + '" y="55" text-anchor="middle" font-size="9" fill="#90d8ff">' + s + "s</text>";
+    }
+    return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + " " + h + '">' +
+      ticks +
+      '<polyline points="' + pts.join(" ") + '" fill="none" stroke="#00ff66" stroke-width="2.2"/>' +
+      "</svg>";
+  }
+
+  function openJkSignalConfigModal(ent, initialCfg, onApply) {
+    const draft = Object.assign({
+      mode: "standard",
+      freqHz: 1,
+      durationSec: 10,
+      intervalsText: "1-2, 4-5, 7-8",
+      applyFreqInInterval: false
+    }, initialCfg || {});
+
+    const wrap = document.createElement("div");
+    wrap.style.cssText = "display:flex;flex-direction:column;gap:9px;";
+
+    // 1. Duration selector (5s, 10s, 30s)
+    const durSec = document.createElement("div");
+    durSec.className = "cond-popup-section";
+    durSec.innerHTML = '<div class="cond-popup-section-title">⏱ Período Total da Simulação</div>';
+    const durRow = document.createElement("div");
+    durRow.style.cssText = "display:flex;gap:6px;";
+    const durBtns = [];
+    [5, 10, 30].forEach(d => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "win-btn";
+      b.style.flex = "1";
+      b.textContent = d + " segundos";
+      b.addEventListener("click", function () {
+        draft.durationSec = d;
+        refreshUI();
+      });
+      durBtns.push({ d, btn: b });
+      durRow.appendChild(b);
+    });
+    durSec.appendChild(durRow);
+    wrap.appendChild(durSec);
+
+    // 2. Mode selector: Pulso Padrão vs Pulso Específico
+    const modeSec = document.createElement("div");
+    modeSec.className = "cond-popup-section";
+    modeSec.innerHTML = '<div class="cond-popup-section-title">〰️ Formato de Onda</div>';
+    const modeTabs = document.createElement("div");
+    modeTabs.className = "clock-mode-tabs";
+    const btnStd = document.createElement("button");
+    btnStd.type = "button";
+    btnStd.className = "win-btn";
+    btnStd.textContent = "Pulso Padrão (Hz)";
+    const btnCust = document.createElement("button");
+    btnCust.type = "button";
+    btnCust.className = "win-btn";
+    btnCust.textContent = "Pulso Específico";
+    modeTabs.appendChild(btnStd);
+    modeTabs.appendChild(btnCust);
+    modeSec.appendChild(modeTabs);
+    wrap.appendChild(modeSec);
+
+    // 3. Frequency section
+    const freqSec = document.createElement("div");
+    freqSec.className = "cond-popup-section";
+    freqSec.innerHTML = '<div class="cond-popup-section-title">📶 Frequência do Pulso (Hz)</div>';
+    const freqRow = document.createElement("div");
+    freqRow.style.cssText = "display:flex;gap:5px;align-items:center;flex-wrap:wrap;";
+    const inpFreq = document.createElement("input");
+    inpFreq.type = "number";
+    inpFreq.step = "0.5";
+    inpFreq.min = "0.1";
+    inpFreq.max = "64";
+    inpFreq.className = "v-input";
+    inpFreq.style.width = "82px";
+    inpFreq.value = String(draft.freqHz || 1);
+    freqRow.appendChild(inpFreq);
+    const hzLbl = document.createElement("span");
+    hzLbl.style.fontWeight = "bold";
+    hzLbl.textContent = "Hz";
+    freqRow.appendChild(hzLbl);
+    [0.5, 1, 2, 4, 5, 10].forEach(f => {
+      const qb = document.createElement("button");
+      qb.type = "button";
+      qb.className = "win-btn win-btn-sm";
+      qb.textContent = f + "Hz";
+      qb.addEventListener("click", function () {
+        draft.freqHz = f;
+        inpFreq.value = String(f);
+        refreshUI();
+      });
+      freqRow.appendChild(qb);
+    });
+    freqSec.appendChild(freqRow);
+    wrap.appendChild(freqSec);
+
+    // 4. Custom Intervals section (where pulse == 1)
+    const custSec = document.createElement("div");
+    custSec.className = "cond-popup-section";
+    custSec.innerHTML = '<div class="cond-popup-section-title">🎯 Intervalos em que o Pulso é 1 (resto fica 0)</div>';
+
+    const inpIntervals = document.createElement("input");
+    inpIntervals.type = "text";
+    inpIntervals.className = "v-input";
+    inpIntervals.placeholder = "Ex.: 1-2, 4-5.5, 7-8";
+    inpIntervals.value = draft.intervalsText || "";
+
+    const builderRow = document.createElement("div");
+    builderRow.className = "interval-builder-row";
+    const inpStart = document.createElement("input");
+    inpStart.type = "number";
+    inpStart.step = "0.5";
+    inpStart.min = "0";
+    inpStart.placeholder = "Início (s)";
+    inpStart.className = "v-input";
+    inpStart.style.width = "84px";
+
+    const inpEnd = document.createElement("input");
+    inpEnd.type = "number";
+    inpEnd.step = "0.5";
+    inpEnd.min = "0";
+    inpEnd.placeholder = "Fim (s)";
+    inpEnd.className = "v-input";
+    inpEnd.style.width = "84px";
+
+    const btnAddIv = document.createElement("button");
+    btnAddIv.type = "button";
+    btnAddIv.className = "win-btn win-btn-sm primary";
+    btnAddIv.textContent = "+ Adicionar";
+
+    const btnClrIv = document.createElement("button");
+    btnClrIv.type = "button";
+    btnClrIv.className = "win-btn win-btn-sm danger";
+    btnClrIv.textContent = "Limpar";
+
+    builderRow.appendChild(inpStart);
+    builderRow.appendChild(document.createTextNode("até"));
+    builderRow.appendChild(inpEnd);
+    builderRow.appendChild(btnAddIv);
+    builderRow.appendChild(btnClrIv);
+
+    const chkApplyFreqWrap = document.createElement("label");
+    chkApplyFreqWrap.style.cssText = "display:flex;align-items:center;gap:6px;font-size:12px;font-weight:bold;margin-top:2px;";
+    const chkApplyFreq = document.createElement("input");
+    chkApplyFreq.type = "checkbox";
+    chkApplyFreq.checked = !!draft.applyFreqInInterval;
+    chkApplyFreqWrap.appendChild(chkApplyFreq);
+    chkApplyFreqWrap.appendChild(document.createTextNode("Aplicar a frequência (Hz) dentro dos intervalos em 1"));
+
+    const ivStatus = document.createElement("div");
+    ivStatus.className = "cond-syntax-pill";
+
+    custSec.appendChild(inpIntervals);
+    custSec.appendChild(builderRow);
+    custSec.appendChild(chkApplyFreqWrap);
+    custSec.appendChild(ivStatus);
+    wrap.appendChild(custSec);
+
+    // 5. Live mini waveform preview
+    const prevSec = document.createElement("div");
+    prevSec.className = "cond-popup-section";
+    prevSec.innerHTML = '<div class="cond-popup-section-title">👁️ Pré-visualização da Onda</div>';
+    const prevBox = document.createElement("div");
+    prevBox.className = "wave-preview-box";
+    prevSec.appendChild(prevBox);
+    wrap.appendChild(prevSec);
+
+    function refreshUI() {
+      durBtns.forEach(x => {
+        x.btn.classList.toggle("active", x.d === draft.durationSec);
+        x.btn.classList.toggle("primary", x.d === draft.durationSec);
+      });
+      const isCustom = draft.mode === "custom";
+      btnStd.classList.toggle("active", !isCustom);
+      btnStd.classList.toggle("primary", !isCustom);
+      btnCust.classList.toggle("active", isCustom);
+      btnCust.classList.toggle("primary", isCustom);
+
+      custSec.classList.toggle("hidden", !isCustom);
+      freqSec.classList.toggle("hidden", isCustom && !draft.applyFreqInInterval);
+
+      if (isCustom) {
+        const parsed = window.JKEngine.parseIntervals(draft.intervalsText, draft.durationSec);
+        if (!parsed.ok) {
+          ivStatus.className = "cond-syntax-pill err";
+          ivStatus.textContent = "⚠️ " + parsed.error;
+        } else if (parsed.intervals.length === 0) {
+          ivStatus.className = "cond-syntax-pill";
+          ivStatus.textContent = "Sinal em 0 durante todo o período (adicione intervalos acima).";
+        } else {
+          ivStatus.className = "cond-syntax-pill ok";
+          ivStatus.textContent = "✅ Nível 1 em: " + parsed.intervals.map(iv => iv[0] + "s–" + iv[1] + "s").join(", ");
+        }
+      }
+      prevBox.innerHTML = renderMiniWaveSvg(draft, draft.durationSec);
+    }
+
+    btnStd.addEventListener("click", () => { draft.mode = "standard"; refreshUI(); });
+    btnCust.addEventListener("click", () => { draft.mode = "custom"; refreshUI(); });
+    inpFreq.addEventListener("input", () => {
+      const v = parseFloat(inpFreq.value);
+      if (Number.isFinite(v) && v > 0) draft.freqHz = v;
+      refreshUI();
+    });
+    inpIntervals.addEventListener("input", () => {
+      draft.intervalsText = inpIntervals.value;
+      refreshUI();
+    });
+    chkApplyFreq.addEventListener("change", () => {
+      draft.applyFreqInInterval = chkApplyFreq.checked;
+      refreshUI();
+    });
+    btnAddIv.addEventListener("click", () => {
+      const a = parseFloat(inpStart.value);
+      const b = parseFloat(inpEnd.value);
+      if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) {
+        ivStatus.className = "cond-syntax-pill err";
+        ivStatus.textContent = "⚠️ Informe Início e Fim válidos (Fim > Início).";
+        return;
+      }
+      const piece = a + "-" + b;
+      draft.intervalsText = draft.intervalsText.trim() ? (draft.intervalsText.trim() + ", " + piece) : piece;
+      inpIntervals.value = draft.intervalsText;
+      inpStart.value = "";
+      inpEnd.value = "";
+      refreshUI();
+    });
+    btnClrIv.addEventListener("click", () => {
+      draft.intervalsText = "";
+      inpIntervals.value = "";
+      refreshUI();
+    });
+
+    refreshUI();
+
+    openModal({
+      icon: "⏱",
+      title: "Configurar Onda — " + (ent.label || ent.type),
+      body: wrap,
+      buttons: [
+        { label: "Cancelar", onClick: closeModal },
+        {
+          label: "Salvar & Simular",
+          cls: "primary",
+          onClick: function () {
+            if (draft.mode === "custom") {
+              const p = window.JKEngine.parseIntervals(draft.intervalsText, draft.durationSec);
+              if (!p.ok) {
+                ivStatus.className = "cond-syntax-pill err";
+                ivStatus.textContent = "⚠️ " + p.error;
+                return;
+              }
+            }
+            const fVal = parseFloat(inpFreq.value);
+            if (Number.isFinite(fVal) && fVal > 0) draft.freqHz = Math.max(0.1, Math.min(100, fVal));
+            closeModal();
+            onApply(draft);
+            syncJkDurationButtons();
+            if (currentJkStep === "sim") renderJkSimulation();
+          }
+        }
+      ]
+    });
+  }
+
   const jkCtrl = window.JKEngine.createWorkbenchController({
     viewport: document.getElementById("jkViewport"),
     sheet: document.getElementById("jkSheet"),
@@ -637,7 +1024,9 @@
       const r = document.getElementById("btnJkRedo");
       if (u) u.disabled = !canUndo;
       if (r) r.disabled = !canRedo;
-    }
+    },
+    onEditGate: openJkGateConfigModal,
+    onEditSignal: openJkSignalConfigModal
   });
 
   // ==================== SCREENS, MENU & BACK NAVIGATION ====================
@@ -649,6 +1038,8 @@
   let navStack = [{ screen: "menu" }];
   let currentMenuTab = "fsm";
   let currentFsmStep = "diagram";
+  let currentJkStep = "bench";
+  let jkWavePxPerSec = 56;
   let isRestoringNav = false;
 
   function isNativeCapacitor() {
@@ -708,7 +1099,7 @@
       if (name === "fsm") {
         pushNavEntry({ screen: "fsm", step: currentFsmStep });
       } else if (name === "jk") {
-        pushNavEntry({ screen: "jk" });
+        pushNavEntry({ screen: "jk", step: currentJkStep });
       }
     }
   }
@@ -768,6 +1159,7 @@
           switchFsmStep(prev.step || "diagram", true);
         } else if (prev.screen === "jk") {
           showScreen("jk", true);
+          switchJkStep(prev.step || "bench", true);
         }
       } finally {
         isRestoringNav = false;
@@ -996,12 +1388,14 @@
         togBtn.classList.add("hidden");
       }
 
+      switchJkStep("bench", true);
       navStack = [{ screen: "menu" }];
       showScreen("jk");
       isLoadingLevel = true;
       setTimeout(function () {
         try {
           jkCtrl.loadLevel(activeLevelInst, savedDraft ? savedDraft.circuit : null);
+          syncJkDurationButtons();
         } finally {
           isLoadingLevel = false;
         }
@@ -1688,17 +2082,19 @@
 
   function showJkToolsGuide() {
     renderToolsGuideModal("Guia dos Ícones — Bancada JK", [
-      { icon: "◀ / ▶", name: "Recolher / Expandir Barra", desc: "Esconde totalmente a barra lateral para dar mais espaço aos Flip-Flops ou mostra os ícones novamente." },
+      { icon: "◀ / ▶", name: "Recolher / Expandir Barra", desc: "Esconde totalmente a barra lateral para liberar a folha inteira ou traz os ícones de volta." },
       { icon: "↩ / ↪", name: "Voltar / Avançar (Desfazer e Refazer)", desc: "Desfaz a última ação na bancada (↩) ou refaz a ação revertida (↪)." },
-      { icon: "✋", name: "Mover Peças", desc: "Arraste Flip-Flops e portas pela folha ou arraste o fundo para navegar lateralmente." },
+      { icon: "✋", name: "Mover e Configurar", desc: "Arraste peças pela folha. Toque sem arrastar numa Porta Lógica para escolher 1–10 entradas, ou no Clock/Entrada para configurar a onda." },
       { icon: "🔌", name: "Ligar Fio (Pino a Pino)", desc: "Toque em um pino de saída (amarelo) e depois em um pino de entrada (azul) para conectar." },
       { icon: "🧽", name: "Apagar", desc: "Toque em uma peça, em um fio ou em um pino para remover conexões." },
-      { icon: "JK", name: "Flip-Flop JK Mestre-Escravo", desc: "Ativo na borda de descida do CLK. PRN e CLRN são ativos em 0 (nunca ligue ambos em 0!)." },
-      { icon: "N2..N6", name: "Portas NAND (2, 3, 4 e 6 entradas)", desc: "Saída vai para 0 apenas quando todas as entradas valem 1 — usada no CLEAR/PRESET de contadores." },
-      { icon: "AND / OR", name: "Portas AND2 e OR2", desc: "Combinação lógica de 2 entradas (ex.: seletor de contagem crescente/decrescente ou detector de pulso)." },
-      { icon: "NOT", name: "Inversor NOT", desc: "Inverte o sinal lógico (0 vira 1, 1 vira 0) — útil em Shift Right (~DATA) e detectores de borda." },
-      { icon: "⚡ / ⏚", name: "VCC (1) e GND (0)", desc: "Fontes extras de nível lógico alto (1) e baixo (0) para ligar em J, K, PRN ou CLRN." },
-      { icon: "🗑️", name: "Limpar Bancada", desc: "Apaga todas as peças e fios adicionados (pode ser desfeito com ↩)." }
+      { icon: "JK", name: "Flip-Flop JK Mestre-Escravo", desc: "Ativo na borda de descida (↓) do CLK. PRN e CLRN são ativos em 0 (nunca ligue ambos em 0!)." },
+      { icon: "⏱", name: "Clock / Gerador de Pulso", desc: "Adiciona um gerador de onda configurável (Pulso Padrão em Hz ou Pulso Específico em 5s, 10s ou 30s). Você também pode tocar direto no CLK fixo da esquerda." },
+      { icon: "AND / NAND", name: "Portas AND e NAND (1–10 entradas)", desc: "Começam com 2 entradas. Toque na porta já na tela para escolher de 1 a 10 entradas (NAND é usada no CLEAR/PRESET de contadores)." },
+      { icon: "OR / NOR", name: "Portas OR e NOR (1–10 entradas)", desc: "Começam com 2 entradas; toque na porta na tela para ajustar de 1 a 10 entradas." },
+      { icon: "XOR / XNOR", name: "Portas XOR e XNOR (1–10 entradas)", desc: "Operações de paridade ímpar (XOR) e par (XNOR); toque na porta na tela para ajustar 1–10 entradas." },
+      { icon: "NOT", name: "Inversor NOT", desc: "Inverte o sinal lógico (0 → 1, 1 → 0) — útil em Shift Right (~DATA) e detectores de borda." },
+      { icon: "📈", name: "Aba 2. Saída / Simulação", desc: "Roda o circuito por 5s, 10s ou 30s e mostra o gráfico Waveform + tabela passo a passo com o resultado em cada instante." },
+      { icon: "⚡ / ⏚", name: "VCC (1) e GND (0)", desc: "Fontes extras de nível lógico 1 e 0 para ligar em J, K, PRN ou CLRN." }
     ]);
   }
 
@@ -1834,7 +2230,249 @@
     showValidationModal(res, showFsmSolutionModal);
   });
 
-  // ==================== JK CONTROLS ====================
+  // ==================== JK CONTROLS & TIMED SIMULATION TAB ====================
+  function syncJkDurationButtons() {
+    const dur = jkCtrl.getDurationSec();
+    document.querySelectorAll(".jk-dur-btn").forEach(btn => {
+      const d = parseInt(btn.getAttribute("data-jk-dur"), 10);
+      btn.classList.toggle("active", d === dur);
+    });
+    const sumEl = document.getElementById("jkSimSummary");
+    if (sumEl) sumEl.textContent = jkCtrl.getClockSummary();
+  }
+
+  function switchJkStep(step, skipHistory) {
+    currentJkStep = step;
+    document.querySelectorAll("#jkStepTabs .win-tab").forEach(t => {
+      t.classList.toggle("active", t.getAttribute("data-jk-step") === step);
+    });
+    const benchPane = document.getElementById("jkPaneBench");
+    const simPane = document.getElementById("jkPaneSim");
+    if (benchPane) benchPane.classList.toggle("hidden", step !== "bench");
+    if (simPane) simPane.classList.toggle("hidden", step !== "sim");
+    if (step === "sim") {
+      syncJkDurationButtons();
+      renderJkSimulation();
+    }
+    if (!skipHistory) pushNavEntry({ screen: "jk", step: step });
+  }
+
+  document.querySelectorAll("#jkStepTabs .win-tab").forEach(t => {
+    t.addEventListener("click", () => switchJkStep(t.getAttribute("data-jk-step")));
+  });
+
+  function formatSec(t) {
+    return Number(t).toFixed(2).replace(/\.00$/, "") + "s";
+  }
+
+  function renderJkSimulation() {
+    const waveWrap = document.getElementById("jkWaveformWrap");
+    const tableWrap = document.getElementById("jkSimTableWrap");
+    const sumEl = document.getElementById("jkSimSummary");
+    if (!waveWrap || !tableWrap) return;
+
+    syncJkDurationButtons();
+    const res = jkCtrl.runSimulation();
+    if (!res.ok) {
+      waveWrap.innerHTML = '<div style="padding:10px;color:#ff8080;font-weight:bold;">⚠️ Erro na simulação: ' + escapeHtml(res.error) + "</div>";
+      tableWrap.innerHTML = "";
+      return;
+    }
+
+    const dur = res.durationSec;
+    const snaps = res.snapshots;
+    const sigs = res.signalEntities;
+    const probes = res.probes;
+
+    if (sumEl) {
+      sumEl.textContent = jkCtrl.getClockSummary() +
+        " • " + snaps.length + " instantes" +
+        (res.truncated ? " (truncado p/ desempenho)" : "");
+    }
+
+    // ---- 1. Build Waveform SVG ----
+    const labelW = 82;
+    const padR = 18;
+    const headerH = 24;
+    const rowH = 34;
+    const traceW = Math.max(320, Math.round(dur * jkWavePxPerSec));
+    const svgW = labelW + traceW + padR;
+
+    const rows = [];
+    sigs.forEach(s => {
+      rows.push({
+        kind: "sig",
+        id: s.id,
+        label: (s.label || s.type).split(" ")[0],
+        color: s.type === "CLOCK" || s.id === "IN_CLK" ? "#ffd040" : "#60d0ff"
+      });
+    });
+    probes.forEach(p => {
+      rows.push({
+        kind: "probe",
+        id: p.id,
+        label: p.label.split(" ")[0],
+        color: "#00ff66"
+      });
+    });
+    if (probes.length > 1) {
+      rows.push({ kind: "bus", id: "__BUS__", label: "BUS", color: "#ff90d0" });
+    }
+
+    const svgH = headerH + rows.length * rowH + 10;
+    const xOf = t => labelW + (t / dur) * traceW;
+
+    let parts = [];
+    // Vertical time grid lines
+    const tickStep = dur <= 5 ? 0.5 : (dur <= 10 ? 1 : 2);
+    for (let s = 0; s <= dur + 1e-6; s += tickStep) {
+      const tx = xOf(Math.min(dur, s));
+      const isMajor = Math.abs(s - Math.round(s)) < 1e-6;
+      parts.push(
+        '<line x1="' + tx.toFixed(1) + '" y1="' + headerH + '" x2="' + tx.toFixed(1) + '" y2="' + (svgH - 4) +
+        '" stroke="' + (isMajor ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.09)") +
+        '" stroke-dasharray="' + (isMajor ? "none" : "3 3") + '"/>'
+      );
+      if (isMajor || dur <= 5) {
+        parts.push(
+          '<text x="' + tx.toFixed(1) + '" y="15" text-anchor="middle" font-size="10" font-family="Courier New, monospace" fill="#b8e0ff">' +
+          formatSec(Math.round(s * 100) / 100) + "</text>"
+        );
+      }
+    }
+
+    // Draw each row
+    rows.forEach((row, rIdx) => {
+      const yTop = headerH + rIdx * rowH;
+      const yHigh = yTop + 7;
+      const yLow = yTop + rowH - 7;
+      const yMid = yTop + Math.round(rowH / 2);
+
+      parts.push(
+        '<line x1="0" y1="' + (yTop + rowH) + '" x2="' + svgW + '" y2="' + (yTop + rowH) + '" stroke="rgba(255,255,255,0.12)"/>'
+      );
+      parts.push(
+        '<rect x="0" y="' + yTop + '" width="' + (labelW - 4) + '" height="' + rowH + '" fill="#182430"/>'
+      );
+      parts.push(
+        '<text x="6" y="' + (yMid + 4) + '" font-size="11" font-weight="bold" font-family="Courier New, monospace" fill="' + row.color + '">' +
+        escapeHtml(row.label) + "</text>"
+      );
+
+      if (row.kind === "bus") {
+        // Draw bus hex/bin/dec blocks across intervals where bus value is constant
+        let i = 0;
+        while (i < snaps.length - 1) {
+          const valBin = snaps[i].busBin;
+          const valDec = snaps[i].busDec;
+          const tStart = snaps[i].t;
+          let j = i + 1;
+          while (j < snaps.length - 1 && snaps[j].busBin === valBin) j++;
+          const tEnd = snaps[j].t;
+          const x1 = xOf(tStart);
+          const x2 = xOf(tEnd);
+          const bw = x2 - x1;
+          if (bw > 1) {
+            const cut = Math.min(4, bw / 3);
+            const poly = [
+              (x1 + cut).toFixed(1) + "," + yHigh,
+              (x2 - cut).toFixed(1) + "," + yHigh,
+              x2.toFixed(1) + "," + yMid,
+              (x2 - cut).toFixed(1) + "," + yLow,
+              (x1 + cut).toFixed(1) + "," + yLow,
+              x1.toFixed(1) + "," + yMid
+            ].join(" ");
+            parts.push('<polygon points="' + poly + '" fill="rgba(255,144,208,0.16)" stroke="' + row.color + '" stroke-width="1.6"/>');
+            if (bw >= 24) {
+              const txt = bw >= 52 ? (valBin + "(" + valDec + ")") : String(valDec);
+              parts.push(
+                '<text x="' + ((x1 + x2) / 2).toFixed(1) + '" y="' + (yMid + 4) +
+                '" text-anchor="middle" font-size="10" font-weight="bold" font-family="Courier New, monospace" fill="#ffffff">' +
+                escapeHtml(txt) + "</text>"
+              );
+            }
+          }
+          i = j;
+        }
+      } else {
+        const pts = [];
+        for (let i = 0; i < snaps.length; i++) {
+          const sn = snaps[i];
+          const v = row.kind === "sig" ? (sn.signals[row.id] || 0) : (sn.probes[row.id] || 0);
+          const x1 = xOf(sn.t);
+          const x2 = i + 1 < snaps.length ? xOf(snaps[i + 1].t) : xOf(dur);
+          const y = v ? yHigh : yLow;
+          if (pts.length === 0) {
+            pts.push(x1.toFixed(1) + "," + y);
+          } else {
+            pts.push(x1.toFixed(1) + "," + y);
+          }
+          if (x2 > x1) {
+            pts.push(x2.toFixed(1) + "," + y);
+          }
+        }
+        parts.push('<polyline points="' + pts.join(" ") + '" fill="none" stroke="' + row.color + '" stroke-width="2.1"/>');
+      }
+    });
+
+    waveWrap.innerHTML =
+      '<svg width="' + svgW + '" height="' + svgH + '" viewBox="0 0 ' + svgW + " " + svgH + '">' +
+      parts.join("") +
+      "</svg>";
+
+    // ---- 2. Build Step-by-Step Table ----
+    let thCols = "<th>t (s)</th><th>Evento</th>";
+    sigs.forEach(s => { thCols += "<th>" + escapeHtml((s.label || s.type).split(" ")[0]) + "</th>"; });
+    probes.forEach(p => { thCols += "<th>" + escapeHtml(p.label.split(" ")[0]) + "</th>"; });
+    if (probes.length > 1) thCols += "<th>Saída (Bin / Dec)</th>";
+
+    const maxRows = 300;
+    const shownSnaps = snaps.slice(0, maxRows);
+    let tbRows = "";
+    shownSnaps.forEach(sn => {
+      let tds = "<td>" + formatSec(sn.t) + "</td><td>" + escapeHtml(sn.note || "—") + "</td>";
+      sigs.forEach(s => {
+        const v = sn.signals[s.id] || 0;
+        tds += '<td style="color:' + (v ? "#c00000" : "#0040a0") + ';font-weight:bold;">' + v + "</td>";
+      });
+      probes.forEach(p => {
+        const v = sn.probes[p.id] || 0;
+        tds += '<td style="color:' + (v ? "#007000" : "#444") + ';font-weight:bold;">' + v + "</td>";
+      });
+      if (probes.length > 1) {
+        tds += "<td><strong>" + escapeHtml(sn.busBin) + "</strong> (" + sn.busDec + ")</td>";
+      }
+      tbRows += '<tr class="' + (sn.outChanged ? "row-changed" : "") + '">' + tds + "</tr>";
+    });
+    if (snaps.length > maxRows) {
+      tbRows += '<tr><td colspan="' + (2 + sigs.length + probes.length + (probes.length > 1 ? 1 : 0)) +
+        '">Mostrando os primeiros ' + maxRows + " de " + snaps.length + " instantes.</td></tr>";
+    }
+
+    tableWrap.innerHTML =
+      '<table class="jk-sim-table"><thead><tr>' + thCols + "</tr></thead><tbody>" + tbRows + "</tbody></table>";
+  }
+
+  document.querySelectorAll(".jk-dur-btn").forEach(btn => {
+    btn.addEventListener("click", function () {
+      const d = parseInt(btn.getAttribute("data-jk-dur"), 10);
+      jkCtrl.setDurationSec(d);
+      syncJkDurationButtons();
+      renderJkSimulation();
+    });
+  });
+
+  bindEv("btnJkConfigClock", "click", () => jkCtrl.openPrimaryClockConfig());
+  bindEv("btnJkRunSim", "click", renderJkSimulation);
+  bindEv("btnJkWaveZoomIn", "click", function () {
+    jkWavePxPerSec = Math.min(200, Math.round(jkWavePxPerSec * 1.35));
+    renderJkSimulation();
+  });
+  bindEv("btnJkWaveZoomOut", "click", function () {
+    jkWavePxPerSec = Math.max(18, Math.round(jkWavePxPerSec / 1.35));
+    renderJkSimulation();
+  });
+
   document.querySelectorAll("[data-jk-tool]").forEach(btn => {
     btn.addEventListener("click", () => jkCtrl.setTool(btn.getAttribute("data-jk-tool")));
   });

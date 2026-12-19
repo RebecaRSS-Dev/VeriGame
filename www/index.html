@@ -233,23 +233,32 @@
         <div id="jkPromptText"></div>
       </div>
 
-      <div class="paint-workspace">
+      <div class="win-tabs" id="jkStepTabs">
+        <button class="win-tab active" data-jk-step="bench">1. Bancada JK</button>
+        <button class="win-tab" data-jk-step="sim">2. Saída / Simulação</button>
+      </div>
+
+      <!-- JK TAB 1: WORKBENCH -->
+      <div id="jkPaneBench" class="paint-workspace">
         <div class="paint-toolbox" id="jkToolbox">
           <button class="toolbox-toggle-btn" id="btnToggleJkToolbox" title="Esconder ferramentas">
             <span class="toggle-arrow">◀</span>
           </button>
           <div class="toolbox-list">
-            <button class="tool-btn active" data-jk-tool="select" title="Arrastar Peça"><span class="tool-ico">✋</span></button>
+            <button class="tool-btn active" data-jk-tool="select" title="Mover ou tocar em Porta/Clock para configurar"><span class="tool-ico">✋</span></button>
             <button class="tool-btn" data-jk-tool="wire" title="Ligar Pino a Pino"><span class="tool-ico">🔌</span></button>
             <button class="tool-btn" data-jk-tool="erase" title="Apagar Peça ou Fio"><span class="tool-ico">🧽</span></button>
             <button class="tool-btn" data-jk-tool="add:JK" title="Flip-Flop JK Mestre-Escravo"><span class="tool-ico tool-tag">JK</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND2" title="Porta NAND 2 entradas"><span class="tool-ico tool-tag">N2</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND3" title="Porta NAND 3 entradas"><span class="tool-ico tool-tag">N3</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND4" title="Porta NAND 4 entradas"><span class="tool-ico tool-tag">N4</span></button>
-            <button class="tool-btn" data-jk-tool="add:NAND6" title="Porta NAND 6 entradas"><span class="tool-ico tool-tag">N6</span></button>
-            <button class="tool-btn" data-jk-tool="add:AND2" title="Porta AND 2 entradas"><span class="tool-ico tool-tag">AND</span></button>
-            <button class="tool-btn" data-jk-tool="add:OR2" title="Porta OR 2 entradas"><span class="tool-ico tool-tag">OR</span></button>
-            <button class="tool-btn" data-jk-tool="add:NOT" title="Inversor NOT"><span class="tool-ico tool-tag">NOT</span></button>
+            <button class="tool-btn clock-tool-btn" data-jk-tool="add:CLOCK" title="Clock / Gerador de Pulso (clique na peça para configurar onda)"><span class="tool-ico">⏱</span><span class="tool-micro">CLK</span></button>
+            <div class="toolbox-sep"></div>
+            <button class="tool-btn gate-tool-btn" data-jk-tool="add:AND" title="Porta AND (2 entradas; toque na tela para 1–10)"><span class="tool-ico tool-tag">AND</span></button>
+            <button class="tool-btn gate-tool-btn" data-jk-tool="add:NAND" title="Porta NAND (2 entradas; toque na tela para 1–10)"><span class="tool-ico tool-tag">NAND</span></button>
+            <button class="tool-btn gate-tool-btn" data-jk-tool="add:NOT" title="Porta NOT (Inversor)"><span class="tool-ico tool-tag">NOT</span></button>
+            <button class="tool-btn gate-tool-btn" data-jk-tool="add:OR" title="Porta OR (2 entradas; toque na tela para 1–10)"><span class="tool-ico tool-tag">OR</span></button>
+            <button class="tool-btn gate-tool-btn" data-jk-tool="add:NOR" title="Porta NOR (2 entradas; toque na tela para 1–10)"><span class="tool-ico tool-tag">NOR</span></button>
+            <button class="tool-btn gate-tool-btn" data-jk-tool="add:XOR" title="Porta XOR (2 entradas; toque na tela para 1–10)"><span class="tool-ico tool-tag">XOR</span></button>
+            <button class="tool-btn gate-tool-btn" data-jk-tool="add:XNOR" title="Porta XNOR (2 entradas; toque na tela para 1–10)"><span class="tool-ico tool-tag">XNOR</span></button>
+            <div class="toolbox-sep"></div>
             <button class="tool-btn" data-jk-tool="add:VCC" title="Nível Lógico 1 (VCC)"><span class="tool-ico">⚡</span></button>
             <button class="tool-btn" data-jk-tool="add:GND" title="Nível Lógico 0 (GND)"><span class="tool-ico">⏚</span></button>
             <button class="tool-btn danger" id="btnJkClear" title="Limpar prancheta"><span class="tool-ico">🗑️</span></button>
@@ -266,7 +275,7 @@
                 <button class="win-btn win-btn-sm history-btn" id="btnJkRedo" disabled title="Avançar ação revertida (Refazer)">↪</button>
               </div>
               <button class="win-btn win-btn-sm primary" id="btnJkPulse">⚡ CLK</button>
-              <button class="win-btn win-btn-sm" id="btnJkSimReset">🔄</button>
+              <button class="win-btn win-btn-sm" id="btnJkSimReset" title="Zerar Flip-Flops">🔄</button>
               <button class="win-btn win-btn-sm hidden" id="btnJkToggleInput">IN: 0</button>
               <span class="probe-readout" id="jkProbeReadout">Q = --</span>
             </div>
@@ -287,7 +296,39 @@
           </div>
 
           <div class="paint-palette-bar">
-            <span id="jkWireHint" style="font-size:11px;font-weight:bold;">Dica: Arraste a folha para os lados ou use Zoom (+/-)</span>
+            <span id="jkWireHint" style="font-size:11.5px;font-weight:bold;">Dica: Toque numa Porta para 1–10 entradas ou no Clock (⏱) para configurar a onda</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- JK TAB 2: SIMULATION OUTPUT (WAVEFORM + TABLE) -->
+      <div id="jkPaneSim" class="jk-sim-workspace hidden">
+        <div class="jk-sim-toolbar">
+          <div class="jk-dur-group">
+            <span style="font-size:12px;font-weight:bold;">Período:</span>
+            <button class="win-btn win-btn-sm jk-dur-btn" data-jk-dur="5">5s</button>
+            <button class="win-btn win-btn-sm jk-dur-btn active" data-jk-dur="10">10s</button>
+            <button class="win-btn win-btn-sm jk-dur-btn" data-jk-dur="30">30s</button>
+          </div>
+          <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+            <button class="win-btn win-btn-sm" id="btnJkConfigClock">⏱ Clock</button>
+            <button class="win-btn win-btn-sm primary" id="btnJkRunSim">▶ Simular</button>
+            <button class="win-btn win-btn-sm" id="btnJkWaveZoomOut" title="Diminuir zoom da onda">-</button>
+            <button class="win-btn win-btn-sm" id="btnJkWaveZoomIn" title="Aumentar zoom da onda">+</button>
+          </div>
+        </div>
+
+        <div class="sync-ribbon" id="jkSimSummary">Configuração: CLK Padrão 1 Hz • 10s</div>
+
+        <div class="jk-sim-scroll">
+          <div class="jk-sim-card bevel-out">
+            <div class="jk-sim-card-title">📈 Forma de Onda (Waveform)</div>
+            <div class="jk-wave-scroll bevel-in" id="jkWaveformWrap"></div>
+          </div>
+
+          <div class="jk-sim-card bevel-out">
+            <div class="jk-sim-card-title">📋 Tabela Passo a Passo</div>
+            <div class="jk-table-scroll bevel-in" id="jkSimTableWrap"></div>
           </div>
         </div>
       </div>
